@@ -5,49 +5,84 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover">
   <meta name="theme-color" content="#0f172a">
   <title>Пожарные гидранты и здания Курганской области — карта</title>
-  <meta name="description" content="Интерактивная карта пожарных гидрантов Курганской области: поиск по адресам, этажность зданий и организации 2ГИС.">
+  <meta name="description" content="Интерактивная карта пожарных гидрантов Курганской области: поиск по адресам, маршруты, этажность зданий и организации 2ГИС.">
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="vendor/markercluster/markercluster.css">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <div id="map" role="application" aria-label="Карта пожарных гидрантов Курганской области"></div>
-
-  <aside class="panel" id="panel" aria-label="Поиск и фильтры">
-    <header class="panel-header">
+  <header class="topbar" id="topbar">
+    <div class="topbar-brand">
       <div class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.7s6.5 7.1 6.5 11.6a6.5 6.5 0 1 1-13 0C5.5 9.8 12 2.7 12 2.7Z"/><path d="M9.2 14.8a3 3 0 0 0 2.8 2.9"/></svg>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.7s6.5 7.1 6.5 11.6a6.5 6.5 0 1 1-13 0C5.5 9.8 12 2.7 12 2.7Z"/><path d="M9.2 14.8a3 3 0 0 0 2.8 2.9"/></svg>
       </div>
       <div class="brand-text">
         <h1>Пожарные гидранты</h1>
         <p>Курганская область · <span id="brand-count">3 492</span> объекта</p>
       </div>
-      <button type="button" class="collapse-btn" id="panel-toggle" aria-label="Свернуть панель" aria-expanded="true" title="Свернуть / развернуть">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 15l6-6 6 6"/></svg>
+    </div>
+
+    <nav class="topbar-nav" aria-label="Навигация по карте">
+      <button type="button" class="nav-tab active" id="nav-search" data-section="search" aria-expanded="true" aria-controls="panel">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+        <span>Поиск</span>
       </button>
-    </header>
+      <button type="button" class="nav-tab" id="nav-route" data-section="route" aria-expanded="false" aria-controls="panel">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="5" r="2.2"/><path d="M8 19h5.5a3 3 0 0 0 3-3v-2.5a3 3 0 0 0-3-3H10a3 3 0 0 1-3-3V6"/></svg>
+        <span>Маршрут</span>
+      </button>
+      <button type="button" class="nav-tab" id="nav-hydrants" data-section="hydrants" aria-expanded="false" aria-controls="panel">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.7s6.5 7.1 6.5 11.6a6.5 6.5 0 1 1-13 0C5.5 9.8 12 2.7 12 2.7Z"/><path d="M9.2 14.8a3 3 0 0 0 2.8 2.9"/></svg>
+        <span>НППВ (гидранты)</span>
+      </button>
+    </nav>
+
+    <div class="topbar-spacer"></div>
+
+    <label class="topbar-layer-toggle" title="Показывать здания, этажность и организации 2ГИС">
+      <input type="checkbox" id="buildings-toggle" checked>
+      <span class="switch" aria-hidden="true"></span>
+      <span class="topbar-layer-label">Здания 2ГИС</span>
+    </label>
+  </header>
+
+  <div id="map" role="application" aria-label="Карта пожарных гидрантов Курганской области"></div>
+
+  <aside class="panel" id="panel" aria-label="Боковая панель">
+    <div class="panel-head">
+      <span class="panel-head-title" id="panel-title">Поиск</span>
+      <button type="button" class="collapse-btn" id="panel-toggle" aria-label="Свернуть панель" aria-expanded="true" title="Свернуть панель">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 15l6-6 6 6"/></svg>
+      </button>
+    </div>
 
     <div class="panel-body" id="panel-body">
-      <div class="search-block">
-        <div class="search-row">
-          <div class="search-input-wrap">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
-            <input id="search-input" type="search" placeholder="Адрес, улица, дом или объект" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-label="Поиск по адресу или названию объекта">
-            <button type="button" id="search-clear" class="clear-btn" aria-label="Очистить поиск" hidden>×</button>
+      <section class="panel-section" id="section-search" data-section="search" aria-label="Поиск">
+        <div class="search-block">
+          <div class="search-row">
+            <div class="search-input-wrap">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+              <input id="search-input" type="search" placeholder="Адрес, улица, дом или объект" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-label="Поиск по адресу или названию объекта">
+              <button type="button" id="search-clear" class="clear-btn" aria-label="Очистить поиск" hidden>×</button>
+            </div>
+            <button type="button" id="search-btn" class="search-btn">Найти</button>
           </div>
-          <button type="button" id="search-btn" class="search-btn">Найти</button>
+          <div class="search-examples">
+            <span>Например:</span>
+            <button type="button" class="example-chip" data-q="Курган, ул. Коли Мяготина, 89">Курган, ул. Коли Мяготина, 89</button>
+            <button type="button" class="example-chip" data-q="с. Кетово, ул. Космонавтов, 40">Кетово, ул. Космонавтов, 40</button>
+          </div>
+          <div id="search-results" class="search-results" hidden></div>
         </div>
-        <div class="search-examples">
-          <span>Например:</span>
-          <button type="button" class="example-chip" data-q="Курган, ул. Коли Мяготина, 89">Курган, ул. Коли Мяготина, 89</button>
-          <button type="button" class="example-chip" data-q="с. Кетово, ул. Космонавтов, 40">Кетово, ул. Космонавтов, 40</button>
+        <div class="panel-note">
+          <p><strong>Что ищет поиск:</strong> адреса домов и зданий 2ГИС, организации, пожарные гидранты и водоёмы, а также произвольные адреса через OpenStreetMap.</p>
+          <p>Выберите здание из результатов — откроется карточка с этажностью и организациями. Клик по дому на карте при масштабе 16+ тоже открывает характеристики.</p>
         </div>
-        <div id="search-results" class="search-results" hidden></div>
-      </div>
+      </section>
 
-      <section class="route-section" aria-label="Построение маршрута">
-        <div class="section-head">
-          <h2>Маршрут по дорогам</h2>
+      <section class="panel-section" id="section-route" data-section="route" aria-label="Построение маршрута" hidden>
+        <div class="section-head route-panel-head">
+          <h2>Точка А → точка Б</h2>
           <button type="button" class="text-btn" id="route-clear">Сбросить</button>
         </div>
         <div class="route-row">
@@ -64,69 +99,71 @@
           <button type="button" class="route-build-btn" id="route-build">Построить маршрут</button>
         </div>
         <div class="route-result" id="route-result" hidden aria-live="polite"></div>
+        <div class="panel-note">
+          <p>Введите адрес или координаты (широта, долгота), либо нажмите кнопку с прицелом и кликните точку на карте.</p>
+          <p>Маршрут строится по дорогам, расстояние показывается в километрах. Кнопка «Сбросить» очищает точки А и Б.</p>
+        </div>
       </section>
 
-      <div class="stat-grid" aria-label="Сводка по базе">
-        <div class="stat-card">
-          <span class="stat-value" id="stat-total">—</span>
-          <span class="stat-label">всего объектов</span>
-        </div>
-        <div class="stat-card stat-ok">
-          <span class="stat-value" id="stat-ok">—</span>
-          <span class="stat-label">исправны</span>
-        </div>
-        <div class="stat-card stat-bad">
-          <span class="stat-value" id="stat-bad">—</span>
-          <span class="stat-label">неисправны</span>
-        </div>
-        <button type="button" class="stat-card stat-review" id="stat-review-btn" title="Показать объекты, требующие проверки координат">
-          <span class="stat-value" id="stat-review">—</span>
-          <span class="stat-label">проверить</span>
-        </button>
-      </div>
-
-      <section class="filters" aria-label="Фильтры">
-        <div class="section-head">
-          <h2>Типы объектов</h2>
-          <button type="button" class="text-btn" id="types-all">Все</button>
-        </div>
-        <div id="type-filters" class="filter-list"></div>
-
-        <div class="section-head">
-          <h2>Состояние</h2>
-        </div>
-        <div class="segmented" id="status-filter" role="group" aria-label="Фильтр по состоянию">
-          <button type="button" class="seg-btn active" data-status="all">Все</button>
-          <button type="button" class="seg-btn" data-status="ok"><span class="status-dot ok"></span>Исправен</button>
-          <button type="button" class="seg-btn" data-status="bad"><span class="status-dot bad"></span>Неисправен</button>
+      <section class="panel-section" id="section-hydrants" data-section="hydrants" aria-label="НППВ (гидранты)" hidden>
+        <div class="stat-grid" aria-label="Сводка по базе">
+          <div class="stat-card">
+            <span class="stat-value" id="stat-total">—</span>
+            <span class="stat-label">всего объектов</span>
+          </div>
+          <div class="stat-card stat-ok">
+            <span class="stat-value" id="stat-ok">—</span>
+            <span class="stat-label">исправны</span>
+          </div>
+          <div class="stat-card stat-bad">
+            <span class="stat-value" id="stat-bad">—</span>
+            <span class="stat-label">неисправны</span>
+          </div>
+          <button type="button" class="stat-card stat-review" id="stat-review-btn" title="Показать объекты, требующие проверки координат">
+            <span class="stat-value" id="stat-review">—</span>
+            <span class="stat-label">проверить</span>
+          </button>
         </div>
 
-        <label class="review-toggle">
-          <input type="checkbox" id="review-toggle">
-          <span class="switch" aria-hidden="true"></span>
-          <span>Только требующие проверки <span class="muted" id="review-count-inline"></span></span>
-        </label>
-      </section>
+        <section class="filters" aria-label="Фильтры">
+          <div class="section-head">
+            <h2>Типы объектов</h2>
+            <button type="button" class="text-btn" id="types-all">Все</button>
+          </div>
+          <div id="type-filters" class="filter-list"></div>
 
-      <section class="twogis-section" aria-label="Здания и организации 2ГИС">
-        <div class="section-head">
-          <h2>Здания и организации 2ГИС</h2>
-          <span class="twogis-badge">2ГИС</span>
-        </div>
-        <label class="review-toggle twogis-toggle">
-          <input type="checkbox" id="buildings-toggle" checked>
-          <span class="switch" aria-hidden="true"></span>
-          <span>Показывать этажность и организации</span>
-        </label>
-        <p class="twogis-counts" id="twogis-counts">Здания и организации из базы 2ГИС</p>
-        <p class="twogis-hint" id="twogis-hint">Приблизьте карту до масштаба 16+, чтобы загрузить здания.</p>
-      </section>
+          <div class="section-head">
+            <h2>Состояние</h2>
+          </div>
+          <div class="segmented" id="status-filter" role="group" aria-label="Фильтр по состоянию">
+            <button type="button" class="seg-btn active" data-status="all">Все</button>
+            <button type="button" class="seg-btn" data-status="ok"><span class="status-dot ok"></span>Исправен</button>
+            <button type="button" class="seg-btn" data-status="bad"><span class="status-dot bad"></span>Неисправен</button>
+          </div>
 
-      <section class="info-box">
-        <p><strong>3 492 объекта</strong> из базы ПГКТПСГ: гидранты, пожарные водоёмы, башни и пирсы.</p>
-        <p>Карта ограничена территорией Курганской области. Масштаб до 20: на 17–20 видны улицы, дома и номера домов (слой «2ГИС»).</p>
-        <p>Слой <strong>зданий и организаций 2ГИС</strong> подгружается по мере приближения: контуры домов, этажность, назначение и список организаций внутри. Нажмите на здание при масштабе 16+.</p>
-        <p class="muted" id="data-quality-note">Проверка координат: 68 записей с ошибками формата восстановлены, 14 перенесены к своему населённому пункту приблизительно и отмечены «требует проверки».</p>
+          <label class="review-toggle">
+            <input type="checkbox" id="review-toggle">
+            <span class="switch" aria-hidden="true"></span>
+            <span>Только требующие проверки <span class="muted" id="review-count-inline"></span></span>
+          </label>
+        </section>
+
+        <section class="twogis-section" aria-label="Здания и организации 2ГИС">
+          <div class="section-head">
+            <h2>Здания и организации 2ГИС</h2>
+            <span class="twogis-badge">2ГИС</span>
+          </div>
+          <p class="twogis-counts" id="twogis-counts">Здания и организации из базы 2ГИС</p>
+          <p class="twogis-hint" id="twogis-hint">Приблизьте карту до масштаба 16+, чтобы загрузить здания.</p>
+          <p class="twogis-tip">Слой включается переключателем «Здания 2ГИС» в верхней панели.</p>
+        </section>
+
+        <section class="info-box">
+          <p><strong>3 492 объекта</strong> из базы ПГКТПСГ: гидранты, пожарные водоёмы, башни и пирсы.</p>
+          <p>Карта ограничена территорией Курганской области. Масштаб до 20: на 17–20 видны улицы, дома и номера домов (слой «2ГИС»).</p>
+          <p>Слой <strong>зданий и организаций 2ГИС</strong> подгружается по мере приближения: контуры домов, этажность, назначение и список организаций внутри. Нажмите на здание при масштабе 16+.</p>
+          <p class="muted" id="data-quality-note">Проверка координат: 68 записей с ошибками формата восстановлены, 14 перенесены к своему населённому пункту приблизительно и отмечены «требует проверки».</p>
+        </section>
       </section>
     </div>
   </aside>

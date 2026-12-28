@@ -60,8 +60,19 @@
   }
 
   // ---------- DOM ----------
+  const topbar = document.getElementById('topbar');
   const panel = document.getElementById('panel');
   const panelToggle = document.getElementById('panel-toggle');
+  const panelTitle = document.getElementById('panel-title');
+  const navTabs = Array.prototype.slice.call(document.querySelectorAll('.nav-tab'));
+  const panelSections = Array.prototype.slice.call(document.querySelectorAll('.panel-section'));
+  const SECTION_TITLES = { search: 'Поиск', route: 'Построение маршрута', hydrants: 'НППВ (гидранты)' };
+  function syncTopbarHeight() {
+    if (!topbar) return;
+    const h = Math.round(topbar.getBoundingClientRect().height);
+    if (h > 0) document.documentElement.style.setProperty('--topbar-h', h + 'px');
+  }
+  syncTopbarHeight();
   const searchInput = document.getElementById('search-input');
   const searchBtn = document.getElementById('search-btn');
   const searchClear = document.getElementById('search-clear');
@@ -270,7 +281,8 @@
     searchMode: 'idle',
     buildingResults: [],
     buildingLoading: false,
-    buildingsEnabled: true
+    buildingsEnabled: true,
+    section: 'search'
   };
 
   function matches(h) {
@@ -1564,12 +1576,49 @@
     });
   });
 
-  // ---------- Panel toggle ----------
-  function setPanelCollapsed(collapsed) {
-    panel.classList.toggle('collapsed', collapsed);
+  // ---------- Navigation tabs & collapsible panel ----------
+  function syncNavState() {
+    const collapsed = panel.classList.contains('collapsed');
+    navTabs.forEach(function (btn) {
+      const isActive = btn.dataset.section === state.section;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-expanded', String(isActive && !collapsed));
+    });
     panelToggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
     panelToggle.setAttribute('aria-label', collapsed ? 'Развернуть панель' : 'Свернуть панель');
+    panelToggle.setAttribute('title', collapsed ? 'Развернуть панель' : 'Свернуть панель');
   }
+
+  function showSection(section) {
+    if (!SECTION_TITLES[section]) section = 'search';
+    state.section = section;
+    panelSections.forEach(function (sec) {
+      sec.hidden = sec.dataset.section !== section;
+    });
+    if (panelTitle) panelTitle.textContent = SECTION_TITLES[section];
+    syncNavState();
+  }
+
+  function setPanelCollapsed(collapsed) {
+    panel.classList.toggle('collapsed', collapsed);
+    syncNavState();
+  }
+
+  navTabs.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      const section = btn.dataset.section;
+      const collapsed = panel.classList.contains('collapsed');
+      if (!collapsed && state.section === section) {
+        setPanelCollapsed(true);
+      } else {
+        showSection(section);
+        setPanelCollapsed(false);
+        if (section === 'search' && !isMobile()) {
+          setTimeout(function () { searchInput.focus(); }, 60);
+        }
+      }
+    });
+  });
   panelToggle.addEventListener('click', function () {
     setPanelCollapsed(!panel.classList.contains('collapsed'));
   });
@@ -1610,9 +1659,18 @@
   applyFilters(false);
   initBuildingLayer();
   initRouteBuilder();
-  // On narrow screens start with a compact header so the whole region is visible;
-  // tapping the chevron opens search and filters.
+  showSection('search');
+  // On narrow screens start with the panel collapsed so the map is visible;
+  // the top navigation tabs expand the needed section.
   if (isMobile()) setPanelCollapsed(true);
+  syncTopbarHeight();
+  window.addEventListener('resize', function () {
+    syncTopbarHeight();
+    map.invalidateSize();
+  });
+  if (window.ResizeObserver && topbar) {
+    new ResizeObserver(function () { syncTopbarHeight(); }).observe(topbar);
+  }
   // Give Leaflet a moment to settle, then refresh size after fonts/layout.
-  setTimeout(function () { map.invalidateSize(); }, 300);
+  setTimeout(function () { syncTopbarHeight(); map.invalidateSize(); }, 300);
 })();
