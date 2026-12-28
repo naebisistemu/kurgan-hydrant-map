@@ -41,11 +41,13 @@
   }
   function debounce(fn, ms) {
     let timer = null;
-    return function () {
+    function wrapped() {
       const args = arguments, ctx = this;
       clearTimeout(timer);
-      timer = setTimeout(function () { fn.apply(ctx, args); }, ms);
-    };
+      timer = setTimeout(function () { timer = null; fn.apply(ctx, args); }, ms);
+    }
+    wrapped.cancel = function () { clearTimeout(timer); timer = null; };
+    return wrapped;
   }
   function isMobile() { return window.innerWidth <= 780; }
   function isInBbox(lat, lng) {
@@ -647,6 +649,7 @@
 
   // ---------- Search actions ----------
   function closeResults() {
+    onInput.cancel();
     state.searchSeq++;
     state.resultsOpen = false;
     state.geoLoading = false;
@@ -656,6 +659,7 @@
   }
 
   async function runSearch() {
+    onInput.cancel();
     const q = searchInput.value.trim();
     if (q.length < 2) {
       searchInput.focus();

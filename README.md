@@ -4,12 +4,19 @@
 
 ## Адрес
 
-Сайт запущен как systemd-сервис `kurgan-map.service` на порту 80:
+**Публичный бесплатный хостинг (GitHub Pages):**
+
+- https://naebisistemu.github.io/kurgan-hydrant-map/
+- репозиторий: https://github.com/naebisistemu/kurgan-hydrant-map
+
+На GitHub Pages сайт полностью статический: карта, кластеризация, фильтры и локальный поиск работают из `data/hydrants.js`; произвольные адреса ищутся через прямой запрос браузера к Nominatim (CORS разрешён, запрос ограничен bbox Курганской области). Серверный прокси `/api/geocode` на статическом хостинге не используется.
+
+**Резервный запуск на VPS** — systemd-сервис `kurgan-map.service` на порту 80:
 
 - http://48.102.1.58/
 - локально: http://127.0.0.1/
 
-Проверка и управление:
+Проверка и управление на VPS:
 
 ```bash
 systemctl status kurgan-map.service
@@ -50,6 +57,17 @@ systemctl restart kurgan-map.service
 - `vendor/` — локальные Leaflet 1.9.4 и Leaflet.markercluster 1.5.3 (без внешних CDN).
 - `source/hydrants_source.html` — исходный прикреплённый файл.
 - `deploy/kurgan-map.service` — systemd-юнит (установлен в `/etc/systemd/system/`).
+
+## Обновление сайта на GitHub Pages
+
+```bash
+cd /root/kurgan_map
+git add .
+git commit -m "Update site"
+git push origin main
+```
+
+Сборка Pages запускается автоматически (ветка `main`, корень репозитория, файл `.nojekyll` уже добавлен); через 1–2 минуты изменения появляются по адресу https://naebisistemu.github.io/kurgan-hydrant-map/.
 
 ## Локальный запуск без systemd
 
