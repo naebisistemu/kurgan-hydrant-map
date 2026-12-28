@@ -21,6 +21,7 @@
   // 2GIS Catalog API demo key (same public web key as the legacy 2GIS Maps loader).
   const TWOGIS_KEY = 'rubnkm7490';
   const TWOGIS_API = 'https://catalog.api.2gis.com/3.0/items';
+  const TWOGIS_GEOCODE_API = 'https://catalog.api.2gis.com/3.0/items/geocode';
   const TWOGIS_MIN_ZOOM = 16;
 
   // ---------- Utilities ----------
@@ -960,40 +961,272 @@
     }
   }
 
+  // Address normalization for the route builder:
+  // - Kurgan city is the default context: "улица Томина 12", "2 микрорайон 20" work without "Курган".
+  // - For settlements of the oblast the resolved label is "район, село, улица, дом".
+  const STREET_WORDS = ['улица', 'ул', 'проспект', 'пр', 'пр-т', 'переулок', 'пер', 'бульвар', 'б-р', 'шоссе',
+    'микрорайон', 'мкр', 'м-н', 'площадь', 'пл', 'набережная', 'тракт', 'аллея', 'проезд', 'тупик', 'квартал', 'линия'];
+
+  function cleanAdm(value) {
+    return String(value == null ? '' : value).replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function admName(adm, type) {
+    const list = Array.isArray(adm) ? adm : [];
+    for (let i = 0; i < list.length; i++) {
+      if (list[i] && list[i].type === type && list[i].name) return cleanAdm(list[i].name);
+    }
+    return '';
+  }
+  function stripSettlementPrefix(name) {
+    const s = cleanAdm(name);
+    const m = s.match(/^(?:с|село|д|деревня|п|посёлок|поселок|рп|р\.п\.|пгт|г|город|ст-ца|станица|х|хутор|аул)\.?\s+(.+)$/i);
+    return m ? cleanAdm(m[1]) : s;
+  }
+  function normalizeSettlementName(raw, fallbackType) {
+    const s = cleanAdm(raw);
+    if (!s) return '';
+    const m = s.match(/^(с|село|д|деревня|п|посёлок|поселок|рп|р\.п\.|пгт|г|город|ст-ца|станица|х|хутор|аул)\.?\s+(.+)$/i);
+    if (m) {
+      const map = {
+        'с': 'село', 'село': 'село', 'д': 'деревня', 'деревня': 'деревня',
+        'п': 'посёлок', 'поселок': 'посёлок', 'посёлок': 'посёлок',
+        'рп': 'рабочий посёлок', 'р.п.': 'рабочий посёлок', 'пгт': 'посёлок городского типа',
+        'г': 'город', 'город': 'город', 'ст-ца': 'станица', 'станица': 'станица',
+        'х': 'хутор', 'хутор': 'хутор', 'аул': 'аул'
+      };
+      const key = m[1].toLowerCase();
+      return (map[key] || key) + ' ' + cleanAdm(m[2]);
+    }
+    if (fallbackType === 'village') return 'село ' + s;
+    if (fallbackType === 'hamlet') return 'посёлок ' + s;
+    if (fallbackType === 'town' || fallbackType === 'city') return 'город ' + s;
+    if (fallbackType === 'settlement') return 'село ' + s;
+    return s;
+  }
+  function normalizeDistrictName(raw) {
+    let s = cleanAdm(raw);
+    if (!s) return '';
+    s = s.replace(/\s+муниципальный\s+округ$/i, ' район');
+    s = s.replace(/\s+городской\s+округ$/i, ' район');
+    return s;
+  }
+  function isKurganAdm(adm) {
+    const city = admName(adm, 'city');
+    if (city && norm(city) === 'курган') return true;
+    const da = admName(adm, 'district_area');
+    return /курган\s+городской\s+округ/i.test(da) || norm(da) === 'курган';
+  }
+  function format2GisAddress(it) {
+    const adm = (it && it.adm_div) || [];
+    const addressName = cleanAdm((it && (it.address_name || it.name)) || '');
+    const fullName = cleanAdm((it && it.full_name) || '');
+    if (isKurganAdm(adm)) {
+      let street = addressName;
+      if (!street && fullName) street = fullName.replace(/^Курган\s*,\s*/i, '');
+      return street || 'Курган';
+    }
+    const district = normalizeDistrictName(admName(adm, 'district_area'));
+    let settlementRaw = '';
+    let fallbackType = '';
+    const variants = [['settlement', 'settlement'], ['village', 'village'], ['town', 'town'], ['hamlet', 'hamlet'], ['city', 'city']];
+    for (let i = 0; i < variants.length; i++) {
+      const val = admName(adm, variants[i][0]);
+      if (val && norm(val) !== 'курган') {
+        settlementRaw = val;
+        fallbackType = variants[i][1];
+        break;
+      }
+    }
+    const settlement = normalizeSettlementName(settlementRaw, fallbackType);
+    let street = addressName;
+    if (!street && fullName) {
+      const parts = fullName.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+      if (parts.length > 1) street = parts.slice(1).join(', ');
+    }
+    return [district, settlement, street].filter(Boolean).join(', ');
+  }
+  function formatNominatimAddress(a, lat, lng) {
+    if (!a || typeof a !== 'object') return '';
+    const cityName = cleanAdm(a.city || '');
+    const road = cleanAdm(a.road || '');
+    const house = cleanAdm(a.house_number || '');
+    const street = [road, house].filter(Boolean).join(', ');
+    if (norm(cityName) === 'курган') {
+      return street || ('Курган · ' + fmtPoint({ lat: lat, lng: lng }));
+    }
+    const county = cleanAdm(a.county || a.city_district || a.district || '');
+    const district = normalizeDistrictName(county);
+    let settlementRaw = '';
+    let fallbackType = '';
+    if (a.village) { settlementRaw = a.village; fallbackType = 'village'; }
+    else if (a.town) { settlementRaw = a.town; fallbackType = 'town'; }
+    else if (a.hamlet) { settlementRaw = a.hamlet; fallbackType = 'hamlet'; }
+    else if (a.city) { settlementRaw = a.city; fallbackType = 'city'; }
+    else if (a.municipality) { settlementRaw = a.municipality; fallbackType = 'settlement'; }
+    const settlement = normalizeSettlementName(settlementRaw, fallbackType);
+    const parts = [district, settlement, street].filter(Boolean);
+    if (!parts.length) return '';
+    let label = parts.join(', ');
+    if (!street) label += ' · ' + fmtPoint({ lat: lat, lng: lng });
+    return label;
+  }
+  function isKurganNominatim(r) {
+    return !!(r && r.address && norm(r.address.city || '') === 'курган');
+  }
+  function routePointFromNominatim(r) {
+    if (!r) return null;
+    const lat = Number(r.lat), lng = Number(r.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    const label = formatNominatimAddress(r.address, lat, lng) || geoTitle(r);
+    return { lat: lat, lng: lng, label: label };
+  }
+  function candidateNameInQuery(candidate, qNorm) {
+    const adm = candidate.adm_div || [];
+    const names = [];
+    ['city', 'settlement', 'village', 'town', 'hamlet', 'district_area'].forEach(function (t) {
+      const n = admName(adm, t);
+      if (n) {
+        names.push(n);
+        names.push(stripSettlementPrefix(n));
+      }
+    });
+    for (let i = 0; i < names.length; i++) {
+      const nn = norm(names[i]);
+      if (nn && nn.length >= 3 && qNorm.indexOf(nn) !== -1) return true;
+    }
+    return false;
+  }
+  function hasExplicitPlacePrefix(query) {
+    const raw = String(query || '').trim();
+    if (!raw) return false;
+    const words = norm(raw).split(' ').filter(Boolean);
+    if (!words.length) return false;
+    const first = words[0];
+    if (STREET_WORDS.indexOf(first) !== -1 || /^\d/.test(first)) return false;
+    if (/[,;]/.test(raw)) return true;
+    for (let i = 1; i < words.length; i++) {
+      if (STREET_WORDS.indexOf(words[i]) !== -1) return true;
+    }
+    const nonStreet = words.filter(function (w) { return STREET_WORDS.indexOf(w) === -1 && !/^\d/.test(w); });
+    const hasNumber = words.some(function (w) { return /^\d/.test(w); });
+    return nonStreet.length >= 2 && hasNumber;
+  }
+
+  function pickMatchingAddressPart(label, query) {
+    if (!label || label.indexOf('/') === -1) return label;
+    const qWords = norm(query).split(' ').filter(function (w) {
+      return w.length >= 3 && !/^\d+$/.test(w) && STREET_WORDS.indexOf(w) === -1;
+    });
+    if (!qWords.length) return label;
+    const parts = label.split('/').map(function (s) { return s.trim(); }).filter(Boolean);
+    for (let i = 0; i < parts.length; i++) {
+      const pWords = norm(parts[i]).split(' ');
+      for (let j = 0; j < pWords.length; j++) {
+        if (qWords.indexOf(pWords[j]) !== -1) return parts[i];
+      }
+    }
+    return label;
+  }
+
+  async function searchTwogisGeocode(query) {
+    const controller = new AbortController();
+    const timer = setTimeout(function () { controller.abort(); }, 7000);
+    try {
+      const params = new URLSearchParams({
+        q: query, region_id: '10',
+        fields: 'items.point,items.address,items.full_name,items.address_name,items.adm_div,items.name',
+        key: TWOGIS_KEY
+      });
+      const resp = await fetch(TWOGIS_GEOCODE_API + '?' + params.toString(), {
+        signal: controller.signal, headers: { 'Accept': 'application/json' }
+      });
+      if (!resp.ok) return [];
+      const data = await resp.json();
+      const items = (data && data.result && data.result.items) || [];
+      const out = [];
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (!it) continue;
+        const pt = it.point || {};
+        const lat = Number(pt.lat), lng = Number(pt.lon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng) || !isInBbox(lat, lng)) continue;
+        const adm = Array.isArray(it.adm_div) ? it.adm_div : [];
+        let inRegion = true;
+        adm.forEach(function (x) {
+          if (x && x.type === 'region' && x.name && !/Курганская\s+область/i.test(x.name)) inRegion = false;
+        });
+        if (!inRegion) continue;
+        out.push({
+          lat: lat, lng: lng, label: pickMatchingAddressPart(format2GisAddress(it), query),
+          adm_div: adm, isKurgan: isKurganAdm(adm)
+        });
+      }
+      return out;
+    } catch (e) {
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function reverseGeocodeTwogis(lat, lng) {
+    const controller = new AbortController();
+    const timer = setTimeout(function () { controller.abort(); }, 6000);
+    try {
+      const params = new URLSearchParams({
+        lat: String(lat), lon: String(lng), region_id: '10', type: 'building',
+        fields: 'items.point,items.full_name,items.address,items.address_name,items.adm_div,items.name',
+        key: TWOGIS_KEY
+      });
+      const resp = await fetch(TWOGIS_GEOCODE_API + '?' + params.toString(), {
+        signal: controller.signal, headers: { 'Accept': 'application/json' }
+      });
+      if (!resp.ok) return '';
+      const data = await resp.json();
+      const items = (data && data.result && data.result.items) || [];
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (!it) continue;
+        const adm = Array.isArray(it.adm_div) ? it.adm_div : [];
+        const region = admName(adm, 'region');
+        if (region && !/Курганская\s+область/i.test(region)) continue;
+        const label = format2GisAddress(it);
+        if (label) return label;
+      }
+      return '';
+    } catch (e) {
+      return '';
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   function reverseGeocode(lat, lng) {
     return new Promise(function (resolve) {
-      const wait = Math.max(0, 1100 - (Date.now() - lastReverseAt));
-      setTimeout(function () {
-        lastReverseAt = Date.now();
-        const ctrl = new AbortController();
-        const timer = setTimeout(function () { ctrl.abort(); }, 8000);
-        const params = new URLSearchParams({
-          format: 'jsonv2', lat: String(lat), lon: String(lng), zoom: '18',
-          addressdetails: '1', 'accept-language': 'ru'
-        });
-        fetch('https://nominatim.openstreetmap.org/reverse?' + params.toString(), {
-          signal: ctrl.signal, headers: { 'Accept': 'application/json' }
-        }).then(function (resp) {
-          if (!resp.ok) throw new Error('HTTP ' + resp.status);
-          return resp.json();
-        }).then(function (d) {
-          const a = d && d.address;
-          let label = '';
-          let onlyCity = false;
-          if (a) {
-            const parts = [];
-            const city = a.city || a.town || a.village || a.hamlet || a.municipality || '';
-            if (city) parts.push(city);
-            if (a.road) parts.push(a.road);
-            if (a.house_number) parts.push(a.house_number);
-            label = parts.join(', ');
-            onlyCity = !!city && parts.length === 1;
-          }
-          if (!label && d && d.display_name) label = String(d.display_name).split(',').slice(0, 4).join(', ');
-          if (onlyCity) label += ' · ' + fmtPoint({ lat: lat, lng: lng });
-          resolve(label);
-        }).catch(function () { resolve(''); }).finally(function () { clearTimeout(timer); });
-      }, wait);
+      reverseGeocodeTwogis(lat, lng).then(function (twogisLabel) {
+        if (twogisLabel) { resolve(twogisLabel); return; }
+        const wait = Math.max(0, 1100 - (Date.now() - lastReverseAt));
+        setTimeout(function () {
+          lastReverseAt = Date.now();
+          const ctrl = new AbortController();
+          const timer = setTimeout(function () { ctrl.abort(); }, 8000);
+          const params = new URLSearchParams({
+            format: 'jsonv2', lat: String(lat), lon: String(lng), zoom: '18',
+            addressdetails: '1', 'accept-language': 'ru'
+          });
+          fetch('https://nominatim.openstreetmap.org/reverse?' + params.toString(), {
+            signal: ctrl.signal, headers: { 'Accept': 'application/json' }
+          }).then(function (resp) {
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            return resp.json();
+          }).then(function (d) {
+            const label = d && d.address ? formatNominatimAddress(d.address, lat, lng) : '';
+            if (label) resolve(label);
+            else if (d && d.display_name) resolve(String(d.display_name).split(',').slice(0, 4).join(', '));
+            else resolve('');
+          }).catch(function () { resolve(''); }).finally(function () { clearTimeout(timer); });
+        }, wait);
+      });
     });
   }
 
@@ -1028,10 +1261,49 @@
   async function resolveRouteText(text) {
     const coord = parseCoords(text);
     if (coord) return { lat: coord.lat, lng: coord.lng, label: fmtPoint(coord) };
-    const geo = await geocode(text);
-    if (geo && geo.length) {
-      const r = geo[0];
-      return { lat: Number(r.lat), lng: Number(r.lon), label: geoTitle(r) || text };
+    const qNorm = norm(text);
+    const explicit = hasExplicitPlacePrefix(text);
+    const candidates = await searchTwogisGeocode(text);
+    let named = null;
+    let kurgan = null;
+    for (let i = 0; i < candidates.length; i++) {
+      if (!named && candidateNameInQuery(candidates[i], qNorm)) named = candidates[i];
+      if (!kurgan && candidates[i].isKurgan) kurgan = candidates[i];
+    }
+    // 1. A place/settlement explicitly named in the query and present in results.
+    if (named) return { lat: named.lat, lng: named.lng, label: named.label };
+    // 2. Explicit other settlement/address → let Nominatim try first (e.g. Шадринск, ...).
+    if (explicit || !kurgan) {
+      const nom = await geocode(text);
+      if (nom && nom.length) {
+        let pick = nom[0];
+        if (!explicit) {
+          const k = nom.find(isKurganNominatim);
+          if (k) pick = k;
+        }
+        const pt = routePointFromNominatim(pick);
+        if (pt) return pt;
+      }
+    }
+    // 3. Default for bare street addresses is Kurgan city (no need to type "Курган").
+    if (kurgan) return { lat: kurgan.lat, lng: kurgan.lng, label: kurgan.label };
+    if (candidates.length) {
+      const c = candidates[0];
+      return { lat: c.lat, lng: c.lng, label: c.label };
+    }
+    // 4. 2GIS geocoder unavailable: try Nominatim, preferring Kurgan city.
+    if (!explicit) {
+      const withCity = await geocode(/курган/i.test(text) ? text : ('Курган, ' + text));
+      if (withCity && withCity.length) {
+        const k = withCity.find(isKurganNominatim) || withCity[0];
+        const pt = routePointFromNominatim(k);
+        if (pt) return pt;
+      }
+    }
+    const nom = await geocode(text);
+    if (nom && nom.length) {
+      const pt = routePointFromNominatim(nom[0]);
+      if (pt) return pt;
     }
     const local = searchLocal(text);
     if (local && local.length) return { lat: local[0].lat, lng: local[0].lng, label: text };
@@ -1166,7 +1438,7 @@
         if (!a) routeAInput.classList.add('route-invalid');
         if (!b) routeBInput.classList.add('route-invalid');
         showRouteError('Не удалось найти ' + (!a && !b ? 'точки А и Б' : (!a ? 'точку А' : 'точку Б')) +
-          '. Уточните адрес (в пределах Курганской области) или укажите точку кликом по карте.');
+          '. Для Кургана город можно не указывать; для области укажите «район, село, улица, дом» или кликните точку на карте.');
         return;
       }
       if (haversineKm(a, b) < 0.005) {
@@ -1176,10 +1448,12 @@
       if (!routeA) {
         routeA = { lat: a.lat, lng: a.lng, label: a.label || textA };
         setRouteMarker('a', routeA);
+        if (routeA.label) routeAInput.value = routeA.label;
       }
       if (!routeB) {
         routeB = { lat: b.lat, lng: b.lng, label: b.label || textB };
         setRouteMarker('b', routeB);
+        if (routeB.label) routeBInput.value = routeB.label;
       }
       const result = await fetchOsrmRoute(a, b);
       if (seq !== routeSeq) return;
@@ -1232,6 +1506,22 @@
         routePickMode = null;
         updatePickButtons();
       }
+    });
+    document.querySelectorAll('.route-example').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        routeSeq++;
+        routeA = null;
+        routeB = null;
+        removeRouteMarker('a');
+        removeRouteMarker('b');
+        clearRoutePath();
+        hideRouteResult();
+        routeAInput.value = chip.dataset.a || '';
+        routeBInput.value = chip.dataset.b || '';
+        routeAInput.classList.remove('route-invalid');
+        routeBInput.classList.remove('route-invalid');
+        buildRoute();
+      });
     });
   }
 
@@ -1558,7 +1848,7 @@
         const key = String(r.display_name || '') + '|' + lat.toFixed(6) + '|' + lon.toFixed(6);
         if (seen.has(key)) continue;
         seen.add(key);
-        out.push({ display_name: String(r.display_name || ''), lat: lat, lon: lon, type: String(r.type || ''), category: String(r.category || '') });
+        out.push({ display_name: String(r.display_name || ''), lat: lat, lon: lon, type: String(r.type || ''), category: String(r.category || ''), address: r.address || null });
         if (out.length >= 6) break;
       }
       return out;

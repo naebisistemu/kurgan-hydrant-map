@@ -446,6 +446,15 @@ button { color: inherit; }
   background: #f8fafc;
 }
 .route-panel-head { margin: 12px 0 0; }
+.route-examples {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+  font-size: 10.5px;
+  color: #94a3b8;
+}
 .route-row {
   display: flex;
   align-items: center;
