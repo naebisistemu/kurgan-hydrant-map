@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover">
   <meta name="theme-color" content="#0f172a">
-  <title>Пожарные гидранты Курганской области — карта</title>
-  <meta name="description" content="Интерактивная карта пожарных гидрантов, водоёмов, башен и пирсов Курганской области с поиском по адресам.">
+  <title>Пожарные гидранты и здания Курганской области — карта</title>
+  <meta name="description" content="Интерактивная карта пожарных гидрантов Курганской области: поиск по адресам, этажность зданий и организации 2ГИС.">
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="vendor/markercluster/markercluster.css">
   <link rel="stylesheet" href="css/style.css">
@@ -87,9 +87,24 @@
         </label>
       </section>
 
+      <section class="twogis-section" aria-label="Здания и организации 2ГИС">
+        <div class="section-head">
+          <h2>Здания и организации 2ГИС</h2>
+          <span class="twogis-badge">2ГИС</span>
+        </div>
+        <label class="review-toggle twogis-toggle">
+          <input type="checkbox" id="buildings-toggle" checked>
+          <span class="switch" aria-hidden="true"></span>
+          <span>Показывать этажность и организации</span>
+        </label>
+        <p class="twogis-counts" id="twogis-counts">Здания и организации из базы 2ГИС</p>
+        <p class="twogis-hint" id="twogis-hint">Приблизьте карту до масштаба 16+, чтобы загрузить здания.</p>
+      </section>
+
       <section class="info-box">
         <p><strong>3 492 объекта</strong> из базы ПГКТПСГ: гидранты, пожарные водоёмы, башни и пирсы.</p>
         <p>Карта ограничена территорией Курганской области. Масштаб до 20: на 17–20 видны улицы, дома и номера домов (слой «2ГИС»).</p>
+        <p>Слой <strong>зданий и организаций 2ГИС</strong> подгружается по мере приближения: контуры домов, этажность, назначение и список организаций внутри. Нажмите на здание при масштабе 16+.</p>
         <p class="muted" id="data-quality-note">Проверка координат: 68 записей с ошибками формата восстановлены, 14 перенесены к своему населённому пункту приблизительно и отмечены «требует проверки».</p>
       </section>
     </div>

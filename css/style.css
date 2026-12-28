@@ -512,6 +512,43 @@ button.stat-card:hover { background: #fffbeb; border-color: #fcd34d; }
 .info-box p:last-child { margin-bottom: 0; }
 .info-box strong { color: var(--ink); }
 
+/* ---------- 2GIS buildings section ---------- */
+.twogis-section {
+  margin-top: 15px;
+  padding: 11px 11px 10px;
+  border: 1px solid #c7e9dc;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #f3fbf7 0%, #f8fafc 100%);
+}
+.twogis-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #e6f6ee;
+  color: #15803d;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+.twogis-toggle { margin-top: 2px; padding: 5px 4px; }
+.twogis-toggle:hover { background: #ecfdf5; }
+.twogis-toggle input:checked + .switch { background: #16a34a; }
+.twogis-toggle input:focus-visible + .switch { box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.25); }
+.twogis-counts {
+  margin: 4px 4px 0;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.twogis-hint {
+  margin: 3px 4px 0;
+  color: #64748b;
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
 /* ---------- Leaflet UI ---------- */
 .leaflet-container { font-family: var(--font); background: #dbe7ef; }
 
@@ -742,6 +779,50 @@ button.stat-card:hover { background: #fffbeb; border-color: #fcd34d; }
 
 .popup-geo-label { font-size: 11px; color: #eff6ff; opacity: 0.92; }
 
+/* ---------- Building popup (2GIS) ---------- */
+.bld-popup .leaflet-popup-content { width: 338px !important; }
+.bld-popup .popup-head { background: linear-gradient(135deg, #0b5cad, #0f766e); }
+.bld-badges { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
+.bld-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #075985;
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 1.4;
+}
+.bld-badge.purpose { background: #f1f5f9; color: #475569; font-weight: 650; }
+.bld-orgs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 1px 0 6px;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 750;
+}
+.bld-orgs-count { color: #64748b; font-size: 11px; font-weight: 600; }
+.bld-org-list { display: flex; flex-direction: column; gap: 6px; max-height: 236px; overflow-y: auto; padding: 0 3px 2px 0; }
+.bld-org {
+  padding: 7px 9px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+.bld-org-name { color: #0f172a; font-size: 12px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.bld-org-cat { margin-top: 2px; color: #64748b; font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.bld-org-comment { margin-top: 3px; color: #334155; font-size: 10.5px; line-height: 1.35; }
+.bld-org-meta { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 3px; color: #64748b; font-size: 10.5px; line-height: 1.4; }
+.bld-org-meta a { color: #0b5cad; font-weight: 650; text-decoration: none; overflow-wrap: anywhere; }
+.bld-org-meta a:hover { text-decoration: underline; }
+.bld-org-hours { color: #475569; }
+.bld-empty { padding: 9px; border: 1px dashed #cbd5e1; border-radius: 9px; background: #f8fafc; color: #64748b; font-size: 11.5px; text-align: center; }
+.bld-note { margin-top: 8px; color: #94a3b8; font-size: 10px; line-height: 1.4; }
+
 /* ---------- Toast ---------- */
 .toast {
   position: fixed;
@@ -796,6 +877,8 @@ button:focus-visible, input:focus-visible {
   .stat-value { font-size: 17px; }
   .info-box { font-size: 11px; }
   .leaflet-popup-content { width: 270px !important; }
+  .bld-popup .leaflet-popup-content { width: 292px !important; }
+  .bld-org-list { max-height: 200px; }
   .leaflet-bottom.leaflet-right { margin-right: 6px; margin-bottom: 6px; }
   .leaflet-bottom.leaflet-left { margin-left: 6px; margin-bottom: 8px; }
   .toast { bottom: 18px; }

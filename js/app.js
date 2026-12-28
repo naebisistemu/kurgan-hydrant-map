@@ -18,6 +18,10 @@
   };
   const BBOX = { minLat: 54.18, maxLat: 56.85, minLng: 61.95, maxLng: 68.73 };
   const BASE_ATTRIBUTION = 'Данные: ПГКТПСГ · только Курганская область';
+  // 2GIS Catalog API demo key (same public web key as the legacy 2GIS Maps loader).
+  const TWOGIS_KEY = 'rubnkm7490';
+  const TWOGIS_API = 'https://catalog.api.2gis.com/3.0/items';
+  const TWOGIS_MIN_ZOOM = 16;
 
   // ---------- Utilities ----------
   function esc(value) {
@@ -67,6 +71,9 @@
   const reviewToggle = document.getElementById('review-toggle');
   const toastEl = document.getElementById('toast');
   const statReviewBtn = document.getElementById('stat-review-btn');
+  const buildingsToggle = document.getElementById('buildings-toggle');
+  const twogisHint = document.getElementById('twogis-hint');
+  const twogisCounts = document.getElementById('twogis-counts');
 
   let toastTimer = null;
   function showToast(message) {
@@ -257,7 +264,10 @@
     localResults: [],
     geoResults: [],
     geoMarker: null,
-    searchMode: 'idle'
+    searchMode: 'idle',
+    buildingResults: [],
+    buildingLoading: false,
+    buildingsEnabled: true
   };
 
   function matches(h) {
@@ -365,6 +375,355 @@
     if (state.reviewOnly) setTimeout(fitVisible, 60);
   });
 
+  // ---------- 2GIS buildings & organizations layer ----------
+  function plural(n, one, few, many) {
+    const a = Math.abs(Number(n)) % 100;
+    const b = a % 10;
+    if (a > 10 && a < 20) return many;
+    if (b > 1 && b < 5) return few;
+    if (b === 1) return one;
+    return many;
+  }
+
+  const buildingTileCache = new Map();
+  const buildingPolys = new Map();
+  const twogisLayer = L.layerGroup().addTo(map);
+  const buildingRenderer = L.canvas({ padding: 0.5 });
+  const BUILDING_STYLE = {
+    renderer: buildingRenderer, pane: 'overlayPane',
+    color: '#0b6bcb', weight: 1, opacity: 0.55, fillColor: '#38bdf8', fillOpacity: 0.05
+  };
+  const BUILDING_HOVER_STYLE = {
+    color: '#075985', weight: 2.2, opacity: 1, fillColor: '#38bdf8', fillOpacity: 0.26
+  };
+  let twogisManifest = null;
+  let twogisManifestPromise = null;
+  let twogisManifestError = false;
+  let twogisHintMode = '';
+
+  function updateBuildingHint(mode, loadedCount, activeCount) {
+    if (!twogisHint) return;
+    if (mode) twogisHintMode = mode;
+    let text = 'Приблизьте карту до масштаба 16+, чтобы загрузить здания и организации.';
+    const m = twogisHintMode;
+    if (m === 'off') {
+      text = 'Слой зданий выключен.';
+    } else if (m === 'zoom') {
+      text = 'Приблизьте карту до масштаба 16+, чтобы загрузить здания и организации.';
+    } else if (m === 'loading') {
+      text = 'Загружаем здания 2ГИС…';
+    } else if (m === 'ready' && loadedCount > 0) {
+      text = 'На экране ' + fmtNumber(loadedCount) + ' ' + plural(loadedCount, 'здание', 'здания', 'зданий') +
+        '. Нажмите на дом — покажем этажность и организации.';
+    } else if (m === 'nodata' || (m === 'ready' && activeCount > 0 && loadedCount === 0)) {
+      text = 'В этой области данных 2ГИС о зданиях нет.';
+    } else if (m === 'error') {
+      text = 'Не удалось загрузить данные 2ГИС о зданиях.';
+    }
+    twogisHint.textContent = text;
+  }
+
+  function tileIndexFor(lat, lng, z) {
+    const n = Math.pow(2, z);
+    const x = Math.floor((lng + 180) / 360 * n);
+    const latRad = lat * Math.PI / 180;
+    const y = Math.floor((1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2 * n);
+    return { x: x, y: y };
+  }
+
+  function visibleTileKeys(z) {
+    const b = map.getBounds().pad(0.12);
+    const sw = b.getSouthWest(), ne = b.getNorthEast();
+    const a = tileIndexFor(sw.lat, sw.lng, z);
+    const c = tileIndexFor(ne.lat, ne.lng, z);
+    const keys = [];
+    for (let x = a.x; x <= c.x; x++) {
+      for (let y = c.y; y <= a.y; y++) keys.push(x + '_' + y);
+    }
+    return keys;
+  }
+
+  function ensureTwogisManifest() {
+    if (twogisManifest) return Promise.resolve(twogisManifest);
+    if (twogisManifestError) return Promise.reject(new Error('2GIS manifest unavailable'));
+    if (twogisManifestPromise) return twogisManifestPromise;
+    twogisManifestPromise = fetch('data/2gis/manifest.json').then(function (resp) {
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      return resp.json();
+    }).then(function (m) {
+      const tileMap = new Map();
+      (m.tiles || []).forEach(function (t) { tileMap.set(t.x + '_' + t.y, t); });
+      m._tileMap = tileMap;
+      twogisManifest = m;
+      if (twogisCounts) {
+        twogisCounts.textContent = fmtNumber(m.buildings) + ' ' + plural(m.buildings, 'здание', 'здания', 'зданий') +
+          ' · ' + fmtNumber(m.organizations) + ' ' + plural(m.organizations, 'организация', 'организации', 'организаций') + ' из базы 2ГИС';
+      }
+      return m;
+    }).catch(function (err) {
+      twogisManifestError = true;
+      twogisManifestPromise = null;
+      throw err;
+    });
+    return twogisManifestPromise;
+  }
+
+  function orgHtml(o) {
+    if (!o || !o.length) return '';
+    const name = o[0] || 'Без названия';
+    const rubrics = String(o[1] || '').split('|').filter(Boolean);
+    const comment = o[2] || '';
+    const phones = Array.isArray(o[3]) ? o[3] : [];
+    const site = o[4] || '';
+    const email = o[5] || '';
+    const hours = o[6] || '';
+    let html = '<div class="bld-org">';
+    html += '<div class="bld-org-name">' + esc(name) + '</div>';
+    if (rubrics.length) html += '<div class="bld-org-cat">' + esc(rubrics.join(' · ')) + '</div>';
+    if (comment) html += '<div class="bld-org-comment">' + esc(comment) + '</div>';
+    let meta = '';
+    phones.forEach(function (p) {
+      const digits = String(p).replace(/[^\d+]/g, '');
+      if (digits) meta += '<a href="tel:' + esc(digits) + '">' + esc(p) + '</a>';
+    });
+    if (site) {
+      let href = String(site);
+      if (!/^https?:\/\//i.test(href)) href = 'https://' + href;
+      const label = String(site).replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+      meta += '<a href="' + esc(href) + '" target="_blank" rel="noopener">' + esc(label) + '</a>';
+    }
+    if (email) meta += '<a href="mailto:' + esc(email) + '">' + esc(email) + '</a>';
+    if (hours) meta += '<span class="bld-org-hours">' + esc(hours) + '</span>';
+    if (meta) html += '<div class="bld-org-meta">' + meta + '</div>';
+    html += '</div>';
+    return html;
+  }
+
+  function buildingPopupHtml(b) {
+    const orgs = Array.isArray(b.o) ? b.o : [];
+    const lat = Array.isArray(b.c) ? b.c[0] : Number(b.lat);
+    const lng = Array.isArray(b.c) ? b.c[1] : Number(b.lng);
+    const coords = fmtCoord(lat) + ', ' + fmtCoord(lng);
+    const floorsText = b.f > 0 ? fmtNumber(b.f) + ' ' + plural(b.f, 'этаж', 'этажа', 'этажей') : 'Этажность не указана';
+    let badges = '<span class="bld-badge">' + esc(floorsText) + (b.u ? ' + ' + esc(b.u) + ' подз.' : '') + '</span>';
+    if (b.p) badges += '<span class="bld-badge purpose">' + esc(b.p) + '</span>';
+    let orgsBlock;
+    if (orgs.length) {
+      orgsBlock = '<div class="bld-orgs-head"><span>Организации</span><span class="bld-orgs-count">' +
+        fmtNumber(orgs.length) + ' ' + plural(orgs.length, 'организация', 'организации', 'организаций') + '</span></div>' +
+        '<div class="bld-org-list">' + orgs.map(orgHtml).join('') + '</div>';
+    } else {
+      orgsBlock = '<div class="bld-orgs-head"><span>Организации</span><span class="bld-orgs-count">нет данных</span></div>' +
+        '<div class="bld-empty">В базе 2ГИС организаций в этом здании нет</div>';
+    }
+    return '' +
+      '<div class="popup" style="--c:#0b5cad">' +
+        '<div class="popup-head">' +
+          '<div class="popup-type">2ГИС · Здание</div>' +
+          '<h3>' + esc(b.a || 'Адрес не указан') + '</h3>' +
+        '</div>' +
+        '<div class="popup-body">' +
+          '<div class="bld-badges">' + badges + '</div>' +
+          orgsBlock +
+          '<div class="bld-note">ID здания в 2ГИС: ' + esc(b.i || '—') + ' · Источник: 2ГИС</div>' +
+          '<div class="popup-actions">' +
+            '<button type="button" class="popup-btn copy-coords" data-coords="' + esc(coords) + '">Скопировать координаты</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function addBuildingPolygon(rec, entry) {
+    const g = rec.g;
+    if (!Array.isArray(g) || g.length < 6) return;
+    const latlngs = [];
+    for (let i = 0; i < g.length; i += 2) latlngs.push([g[i + 1], g[i]]);
+    const poly = L.polygon(latlngs, Object.assign({}, BUILDING_STYLE));
+    poly._twogisEntry = entry;
+    poly._twogisId = rec.i;
+    poly._twogisHover = false;
+    poly._twogisPopupOpen = false;
+    poly.bindPopup(function () { return buildingPopupHtml(rec); }, {
+      className: 'bld-popup', maxWidth: 360, minWidth: 300, maxHeight: 460,
+      autoPanPaddingTopLeft: isMobile() ? [10, 76] : [20, 20],
+      autoPanPaddingBottomRight: [16, 20]
+    });
+    poly.on('mouseover', function () {
+      poly._twogisHover = true;
+      poly.setStyle(BUILDING_HOVER_STYLE);
+    });
+    poly.on('mouseout', function () {
+      poly._twogisHover = false;
+      if (!poly._twogisPopupOpen) poly.setStyle(BUILDING_STYLE);
+    });
+    poly.on('popupopen', function () {
+      poly._twogisPopupOpen = true;
+      poly.setStyle(BUILDING_HOVER_STYLE);
+    });
+    poly.on('popupclose', function () {
+      poly._twogisPopupOpen = false;
+      if (!poly._twogisHover) poly.setStyle(BUILDING_STYLE);
+    });
+    entry.group.addLayer(poly);
+    buildingPolys.set(rec.i, poly);
+  }
+
+  function loadBuildingTile(info) {
+    const key = info.x + '_' + info.y;
+    let entry = buildingTileCache.get(key);
+    if (entry) return entry.promise;
+    entry = { key: key, group: L.layerGroup(), ready: false, error: false, count: 0, promise: null };
+    buildingTileCache.set(key, entry);
+    entry.promise = fetch('data/2gis/' + info.f).then(function (resp) {
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      return resp.json();
+    }).then(function (data) {
+      const its = data.items || [];
+      its.forEach(function (rec) { addBuildingPolygon(rec, entry); });
+      entry.count = its.length;
+      entry.ready = true;
+      return entry;
+    }).catch(function () {
+      entry.error = true;
+      entry.ready = true;
+      entry.count = 0;
+      return entry;
+    });
+    return entry.promise;
+  }
+
+  function syncBuildingsLayer() {
+    const z = map.getZoom();
+    if (!twogisManifest) {
+      if (state.buildingsEnabled && z >= TWOGIS_MIN_ZOOM) {
+        updateBuildingHint('loading');
+        ensureTwogisManifest().then(function () { syncBuildingsLayer(); }).catch(function () {
+          updateBuildingHint(twogisManifestError ? 'error' : '');
+        });
+      } else {
+        updateBuildingHint(state.buildingsEnabled ? 'zoom' : 'off');
+      }
+      return;
+    }
+    if (!state.buildingsEnabled) {
+      buildingTileCache.forEach(function (entry) {
+        if (twogisLayer.hasLayer(entry.group)) twogisLayer.removeLayer(entry.group);
+      });
+      updateBuildingHint('off');
+      return;
+    }
+    if (z < TWOGIS_MIN_ZOOM) {
+      buildingTileCache.forEach(function (entry) {
+        if (twogisLayer.hasLayer(entry.group)) twogisLayer.removeLayer(entry.group);
+      });
+      updateBuildingHint('zoom');
+      return;
+    }
+    const active = new Set();
+    visibleTileKeys(twogisManifest.tileZoom).forEach(function (key) {
+      if (twogisManifest._tileMap.has(key)) active.add(key);
+    });
+    buildingTileCache.forEach(function (entry, key) {
+      if (entry.ready && !entry.error && active.has(key)) {
+        if (!twogisLayer.hasLayer(entry.group)) twogisLayer.addLayer(entry.group);
+      } else if (twogisLayer.hasLayer(entry.group)) {
+        twogisLayer.removeLayer(entry.group);
+      }
+    });
+    let loading = 0;
+    let loadedCount = 0;
+    active.forEach(function (key) {
+      const info = twogisManifest._tileMap.get(key);
+      const entry = buildingTileCache.get(key);
+      if (!entry) {
+        loading++;
+        updateBuildingHint('loading');
+        loadBuildingTile(info).then(function () { syncBuildingsLayer(); });
+      } else if (!entry.ready) {
+        loading++;
+      } else if (!entry.error) {
+        loadedCount += entry.count;
+      }
+    });
+    if (!active.size) updateBuildingHint('nodata');
+    else if (loading) updateBuildingHint('loading');
+    else updateBuildingHint(loadedCount > 0 ? 'ready' : 'nodata', loadedCount, active.size);
+  }
+
+  function findBuildingPolygon(id) {
+    const poly = buildingPolys.get(id);
+    if (poly && poly._twogisEntry && twogisLayer.hasLayer(poly._twogisEntry.group)) return poly;
+    return null;
+  }
+
+  function focusBuilding(b, options) {
+    if (!b) return;
+    if (!state.buildingsEnabled) {
+      state.buildingsEnabled = true;
+      if (buildingsToggle) buildingsToggle.checked = true;
+    }
+    removeGeoMarker();
+    const lat = Array.isArray(b.c) ? Number(b.c[0]) : Number(b.lat);
+    const lng = Array.isArray(b.c) ? Number(b.c[1]) : Number(b.lng);
+    if (!isFinite(lat) || !isFinite(lng)) return;
+    map.flyTo([lat, lng], 18, { duration: 0.65 });
+    if (!options || !options.keepResults) {
+      state.resultsOpen = false;
+      renderResults();
+    }
+    if (isMobile()) setPanelCollapsed(true);
+    let opened = false;
+    async function open() {
+      if (opened) return;
+      opened = true;
+      syncBuildingsLayer();
+      let poly = findBuildingPolygon(b.i);
+      for (let i = 0; !poly && i < 20; i++) {
+        await new Promise(function (resolve) { setTimeout(resolve, 200); });
+        syncBuildingsLayer();
+        poly = findBuildingPolygon(b.i);
+      }
+      if (poly) {
+        poly.openPopup();
+        return;
+      }
+      // Fallback if the tile or polygon is unavailable: show the same card at the centroid.
+      const marker = L.circleMarker([lat, lng], {
+        radius: 8, color: '#075985', weight: 2, fillColor: '#38bdf8', fillOpacity: 0.45
+      }).addTo(map);
+      marker.bindPopup(function () { return buildingPopupHtml(b); }, {
+        className: 'bld-popup', maxWidth: 360, minWidth: 300, maxHeight: 460,
+        autoPanPaddingTopLeft: isMobile() ? [10, 76] : [20, 20],
+        autoPanPaddingBottomRight: [16, 20]
+      }).openPopup();
+      marker.on('popupclose', function () { map.removeLayer(marker); });
+    }
+    map.once('moveend', open);
+    setTimeout(open, 1050);
+  }
+
+  function initBuildingLayer() {
+    if (buildingsToggle) {
+      buildingsToggle.checked = true;
+      buildingsToggle.addEventListener('change', function () {
+        state.buildingsEnabled = buildingsToggle.checked;
+        if (!state.buildingsEnabled) map.closePopup();
+        syncBuildingsLayer();
+        if (state.buildingsEnabled && map.getZoom() < TWOGIS_MIN_ZOOM) {
+          showToast('Приблизьте карту до масштаба 16+, чтобы увидеть здания');
+        }
+      });
+    }
+    map.on('moveend zoomend', syncBuildingsLayer);
+    updateBuildingHint();
+    // Manifest is small: load it in background for counts; tiles load only on demand at zoom 16+.
+    setTimeout(function () {
+      ensureTwogisManifest().then(function () { syncBuildingsLayer(); }).catch(function () {
+        updateBuildingHint('error');
+      });
+    }, 500);
+  }
+
   // ---------- Local search ----------
   function searchLocal(query) {
     const allTokens = norm(query).split(' ').filter(Boolean);
@@ -409,6 +768,46 @@
     return (rest ? rest + ' · ' : '') + fmtCoord(r.lat) + ', ' + fmtCoord(r.lon);
   }
 
+  async function searchTwogisBuildings(query) {
+    const controller = new AbortController();
+    const timer = setTimeout(function () { controller.abort(); }, 7000);
+    try {
+      const params = new URLSearchParams({
+        q: query, type: 'building', region_id: '10', page_size: '5',
+        fields: 'items.address,items.geometry.centroid,items.floors,items.full_name,items.purpose_name',
+        key: TWOGIS_KEY
+      });
+      const resp = await fetch(TWOGIS_API + '?' + params.toString(), {
+        signal: controller.signal, headers: { 'Accept': 'application/json' }
+      });
+      if (!resp.ok) return [];
+      const data = await resp.json();
+      const items = (data && data.result && data.result.items) || [];
+      const out = [];
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (!it || it.type !== 'building') continue;
+        const m = /POINT\(\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s*\)/i.exec((it.geometry && it.geometry.centroid) || '');
+        if (!m) continue;
+        const lng = Number(m[1]), lat = Number(m[2]);
+        if (!isInBbox(lat, lng)) continue;
+        const f = it.floors && Number(it.floors.ground_count);
+        out.push({
+          i: String((it.address && it.address.building_id) || ''),
+          a: it.full_name || it.address_name || it.name || 'Адрес не указан',
+          f: Number.isFinite(f) && f > 0 ? f : 0,
+          p: it.purpose_name || '',
+          c: [lat, lng]
+        });
+      }
+      return out;
+    } catch (e) {
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   function renderResults() {
     if (!state.resultsOpen) {
       searchResults.hidden = true;
@@ -416,6 +815,22 @@
       return;
     }
     let html = '';
+    if (state.buildingResults.length) {
+      html += '<div class="result-group-title">Здания 2ГИС — ' + state.buildingResults.length + '</div>';
+      state.buildingResults.forEach(function (b, idx) {
+        const floors = b.f > 0 ? fmtNumber(b.f) + ' ' + plural(b.f, 'этаж', 'этажа', 'этажей') : 'этажность не указана';
+        html += '<button type="button" class="result-item building-result" data-building="' + idx + '">' +
+          '<span class="result-icon geo" aria-hidden="true">⌂</span>' +
+          '<span class="result-main">' +
+            '<span class="result-title">' + esc(b.a) + '</span>' +
+            '<span class="result-sub">' + esc(floors) + (b.p ? ' · ' + esc(b.p) : '') + '</span>' +
+          '</span>' +
+        '</button>';
+      });
+    }
+    if (state.buildingLoading) {
+      html += '<div class="result-loading"><span class="spinner"></span>Ищем здание в 2ГИС…</div>';
+    }
     if (state.geoResults.length) {
       html += '<div class="result-group-title">Адреса и населённые пункты · OpenStreetMap</div>';
       state.geoResults.forEach(function (r, idx) {
@@ -446,7 +861,7 @@
         '</button>';
       });
     }
-    if (!state.geoResults.length && !state.geoLoading && !state.localResults.length) {
+    if (!state.buildingResults.length && !state.buildingLoading && !state.geoResults.length && !state.geoLoading && !state.localResults.length) {
       if (state.searchMode === 'searched') {
         html = '<div class="result-empty">Ничего не найдено. Уточните населённый пункт, улицу и номер дома или название объекта.</div>';
       } else {
@@ -458,6 +873,16 @@
   }
 
   searchResults.addEventListener('click', function (e) {
+    const bldBtn = e.target.closest('.building-result');
+    if (bldBtn) {
+      const b = state.buildingResults[Number(bldBtn.dataset.building)];
+      if (b) {
+        searchInput.value = b.a || '';
+        searchClear.hidden = !searchInput.value;
+        focusBuilding(b);
+      }
+      return;
+    }
     const geoBtn = e.target.closest('.geo-result');
     if (geoBtn) {
       const r = state.geoResults[Number(geoBtn.dataset.geo)];
@@ -654,6 +1079,8 @@
     state.resultsOpen = false;
     state.geoLoading = false;
     state.geoResults = [];
+    state.buildingLoading = false;
+    state.buildingResults = [];
     state.searchMode = 'idle';
     renderResults();
   }
@@ -670,17 +1097,26 @@
     state.searchMode = 'searching';
     state.localResults = searchLocal(q);
     state.geoResults = [];
+    state.buildingResults = [];
     state.geoLoading = true;
+    state.buildingLoading = true;
     renderResults();
 
-    const geo = await geocode(q);
+    const results = await Promise.all([geocode(q), searchTwogisBuildings(q)]);
     if (seq !== state.searchSeq) return;
+    const geo = results[0] || [];
+    const twogis = results[1] || [];
     state.geoLoading = false;
+    state.buildingLoading = false;
     state.searchMode = 'searched';
     state.geoResults = geo;
+    state.buildingResults = twogis;
     renderResults();
 
-    if (geo.length) {
+    if (twogis.length) {
+      focusBuilding(twogis[0], { keepResults: true });
+      if (isMobile()) setPanelCollapsed(true);
+    } else if (geo.length) {
       selectGeoResult(geo[0], { close: false });
       if (isMobile()) setPanelCollapsed(true);
     } else if (state.localResults.length) {
@@ -697,6 +1133,8 @@
     state.searchSeq++;
     state.geoLoading = false;
     state.geoResults = [];
+    state.buildingLoading = false;
+    state.buildingResults = [];
     state.searchMode = 'typing';
     state.localResults = q.length >= 2 ? searchLocal(q) : [];
     state.resultsOpen = q.length >= 2;
@@ -715,6 +1153,11 @@
   searchInput.addEventListener('focus', function () {
     const q = searchInput.value.trim();
     if (q.length >= 2 && !state.resultsOpen) {
+      state.buildingLoading = false;
+      state.buildingResults = [];
+      state.geoLoading = false;
+      state.geoResults = [];
+      state.searchMode = 'typing';
       state.localResults = searchLocal(q);
       state.resultsOpen = true;
       renderResults();
@@ -781,6 +1224,7 @@
 
   // ---------- Initial render ----------
   applyFilters(false);
+  initBuildingLayer();
   // On narrow screens start with a compact header so the whole region is visible;
   // tapping the chevron opens search and filters.
   if (isMobile()) setPanelCollapsed(true);
