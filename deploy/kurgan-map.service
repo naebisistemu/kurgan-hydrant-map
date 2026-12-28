@@ -1,0 +1,14 @@
+[Unit]
+Description=Kurgan hydrant map web server (static + geocoding proxy)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/kurgan_map
+ExecStart=/usr/bin/python3 /root/kurgan_map/server.py --host 0.0.0.0 --port 80
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
