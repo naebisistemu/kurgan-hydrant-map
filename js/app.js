@@ -357,6 +357,10 @@
     searchMode: 'idle',
     buildingResults: [],
     buildingLoading: false,
+    orgResults: [],
+    orgTotal: 0,
+    orgHasMore: false,
+    orgLoading: false,
     buildingsEnabled: true,
     section: 'search'
   };
@@ -758,6 +762,39 @@
     return null;
   }
 
+  function highlightPopupOrg(orgName) {
+    if (!orgName) return;
+    setTimeout(function () {
+      const items = document.querySelectorAll('.bld-popup .bld-org');
+      for (let i = 0; i < items.length; i++) {
+        const el = items[i];
+        const nm = el.querySelector('.bld-org-name');
+        if (nm && nm.textContent.trim() === String(orgName).trim()) {
+          el.classList.add('highlight');
+          const list = el.closest('.bld-org-list');
+          if (list) {
+            const er = el.getBoundingClientRect(), lr = list.getBoundingClientRect();
+            if (er.top < lr.top || er.bottom > lr.bottom) list.scrollTop += (er.top - lr.top) - 8;
+          }
+          break;
+        }
+      }
+    }, 160);
+  }
+
+  function focusOrganization(o) {
+    if (!o) return;
+    const fallbackOrg = [o.name || 'Без названия', (o.rubrics || []).join('|'), o.comment || ''];
+    focusBuilding({
+      i: o.buildingId,
+      a: o.address || 'Адрес не указан',
+      f: 0,
+      p: '',
+      c: [o.lat, o.lng],
+      o: [fallbackOrg]
+    }, { keepResults: false, orgName: o.name });
+  }
+
   function focusBuilding(b, options) {
     if (!b) return;
     if (!state.buildingsEnabled) {
@@ -787,6 +824,7 @@
       }
       if (poly) {
         poly.openPopup();
+        if (options && options.orgName) highlightPopupOrg(options.orgName);
         return;
       }
       // Fallback if the tile or polygon is unavailable: show the same card at the centroid.
@@ -798,6 +836,7 @@
         autoPanPaddingTopLeft: isMobile() ? [10, 76] : [20, 20],
         autoPanPaddingBottomRight: [16, 20]
       }).openPopup();
+      if (options && options.orgName) highlightPopupOrg(options.orgName);
       marker.on('popupclose', function () { map.removeLayer(marker); });
     }
     map.once('moveend', open);
@@ -1280,6 +1319,81 @@
     }
   }
 
+  async function searchTwogisOrganizations(query) {
+    const controller = new AbortController();
+    const timer = setTimeout(function () { controller.abort(); }, 10000);
+    const base = {
+      q: query, type: 'branch', region_id: '10', page_size: '50',
+      fields: 'items.address,items.address_comment,items.name,items.rubrics,items.point,items.full_address_name,items.adm_div',
+      key: TWOGIS_KEY
+    };
+    async function fetchPage(page) {
+      const params = new URLSearchParams(Object.assign({}, base, { page: String(page) }));
+      const resp = await fetch(TWOGIS_API + '?' + params.toString(), {
+        signal: controller.signal, headers: { 'Accept': 'application/json' }
+      });
+      if (!resp.ok) return null;
+      return resp.json();
+    }
+    try {
+      const first = await fetchPage(1);
+      if (!first || !first.result) return { items: [], total: 0, fetchedAll: true };
+      const total = Number(first.result.total) || 0;
+      let raw = (first.result.items || []).slice();
+      let page = 2;
+      // Collect at most 150 organizations (3 pages of 50) for broad queries.
+      while (raw.length < total && raw.length < 150 && page <= 3) {
+        const next = await fetchPage(page);
+        const its = (next && next.result && next.result.items) || [];
+        if (!its.length) break;
+        raw = raw.concat(its);
+        page++;
+      }
+      const out = [];
+      const seen = new Set();
+      for (let i = 0; i < raw.length; i++) {
+        const it = raw[i];
+        if (!it || it.type !== 'branch') continue;
+        const addr = it.address || {};
+        const bid = String(addr.building_id || '');
+        const pt = it.point || {};
+        const lat = Number(pt.lat), lng = Number(pt.lon);
+        // Only Kurgan Oblast organizations located in a building we can open.
+        if (!bid || !Number.isFinite(lat) || !Number.isFinite(lng) || !isInBbox(lat, lng)) continue;
+        const adm = Array.isArray(it.adm_div) ? it.adm_div : [];
+        let inRegion = true;
+        adm.forEach(function (x) {
+          if (x && x.type === 'region' && x.name && !/Курганская\s+область/i.test(x.name)) inRegion = false;
+        });
+        if (!inRegion) continue;
+        const key = String(it.id || (bid + '|' + (it.name || '')));
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const rubrics = (it.rubrics || []).map(function (r) { return r && r.name; }).filter(Boolean).slice(0, 3);
+        let address = it.full_address_name || '';
+        if (!address) {
+          const city = (adm.find(function (x) { return x && x.type === 'city'; }) || {}).name || '';
+          address = [city, it.address_name || ''].filter(Boolean).join(', ');
+        }
+        out.push({
+          id: key,
+          name: it.name || 'Без названия',
+          rubrics: rubrics,
+          address: address || 'Адрес не указан',
+          comment: it.address_comment || '',
+          buildingId: bid,
+          lat: lat,
+          lng: lng
+        });
+      }
+      return { items: out, total: total, fetchedAll: raw.length >= total };
+    } catch (e) {
+      return { items: [], total: 0, fetchedAll: true };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   function renderResults() {
     if (!state.resultsOpen) {
       searchResults.hidden = true;
@@ -1300,8 +1414,29 @@
         '</button>';
       });
     }
-    if (state.buildingLoading) {
-      html += '<div class="result-loading"><span class="spinner"></span>Ищем здание в 2ГИС…</div>';
+    if (state.orgResults.length) {
+      const orgTitle = 'Организации 2ГИС — ' + state.orgResults.length +
+        (state.orgHasMore ? ' (показаны первые ' + state.orgResults.length + ' из ' + fmtNumber(state.orgTotal) + ')' : '');
+      html += '<div class="result-group-title">' + orgTitle + '</div>';
+      state.orgResults.forEach(function (o, idx) {
+        const details = [];
+        if (o.rubrics && o.rubrics.length) details.push(o.rubrics.join(' · '));
+        if (o.comment) details.push(o.comment);
+        const sub = details.join(' · ');
+        html += '<button type="button" class="result-item org-result" data-org="' + idx + '">' +
+          '<span class="result-icon org" aria-hidden="true">' +
+            '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v9h16v-9"/><path d="M3 10l2-5h14l2 5"/><path d="M9 19v-5h6v5"/></svg>' +
+          '</span>' +
+          '<span class="result-main">' +
+            '<span class="result-title">' + esc(o.name) + '</span>' +
+            (sub ? '<span class="result-sub">' + esc(sub) + '</span>' : '') +
+            '<span class="result-sub">' + esc(o.address) + '</span>' +
+          '</span>' +
+        '</button>';
+      });
+    }
+    if (state.buildingLoading || state.orgLoading) {
+      html += '<div class="result-loading"><span class="spinner"></span>Ищем в 2ГИС…</div>';
     }
     if (state.geoResults.length) {
       html += '<div class="result-group-title">Адреса и населённые пункты · OpenStreetMap</div>';
@@ -1333,11 +1468,12 @@
         '</button>';
       });
     }
-    if (!state.buildingResults.length && !state.buildingLoading && !state.geoResults.length && !state.geoLoading && !state.localResults.length) {
+    if (!state.buildingResults.length && !state.orgResults.length && !state.buildingLoading && !state.orgLoading &&
+        !state.geoResults.length && !state.geoLoading && !state.localResults.length) {
       if (state.searchMode === 'searched') {
-        html = '<div class="result-empty">Ничего не найдено. Уточните населённый пункт, улицу и номер дома или название объекта.</div>';
+        html = '<div class="result-empty">Ничего не найдено в Курганской области. Уточните населённый пункт, улицу, номер дома или название организации.</div>';
       } else {
-        html = '<div class="result-empty">Совпадений в базе нет. Нажмите Enter или «Найти», чтобы найти адрес на карте через OpenStreetMap.</div>';
+        html = '<div class="result-empty">Совпадений в базе нет. Нажмите Enter или «Найти», чтобы искать по Курганской области.</div>';
       }
     }
     searchResults.innerHTML = html;
@@ -1352,6 +1488,16 @@
         searchInput.value = b.a || '';
         searchClear.hidden = !searchInput.value;
         focusBuilding(b);
+      }
+      return;
+    }
+    const orgBtn = e.target.closest('.org-result');
+    if (orgBtn) {
+      const o = state.orgResults[Number(orgBtn.dataset.org)];
+      if (o) {
+        searchInput.value = o.name || '';
+        searchClear.hidden = !searchInput.value;
+        focusOrganization(o);
       }
       return;
     }
@@ -1553,6 +1699,10 @@
     state.geoResults = [];
     state.buildingLoading = false;
     state.buildingResults = [];
+    state.orgLoading = false;
+    state.orgResults = [];
+    state.orgTotal = 0;
+    state.orgHasMore = false;
     state.searchMode = 'idle';
     renderResults();
   }
@@ -1570,24 +1720,36 @@
     state.localResults = searchLocal(q);
     state.geoResults = [];
     state.buildingResults = [];
+    state.orgResults = [];
+    state.orgTotal = 0;
+    state.orgHasMore = false;
     state.geoLoading = true;
     state.buildingLoading = true;
+    state.orgLoading = true;
     renderResults();
 
-    const results = await Promise.all([geocode(q), searchTwogisBuildings(q)]);
+    const results = await Promise.all([geocode(q), searchTwogisBuildings(q), searchTwogisOrganizations(q)]);
     if (seq !== state.searchSeq) return;
     const geo = results[0] || [];
-    const twogis = results[1] || [];
+    const twogisBuildings = results[1] || [];
+    const twogisOrgs = results[2] || { items: [], total: 0, fetchedAll: true };
     state.geoLoading = false;
     state.buildingLoading = false;
+    state.orgLoading = false;
     state.searchMode = 'searched';
     state.geoResults = geo;
-    state.buildingResults = twogis;
+    state.buildingResults = twogisBuildings;
+    state.orgResults = twogisOrgs.items || [];
+    state.orgTotal = Number(twogisOrgs.total) || 0;
+    state.orgHasMore = twogisOrgs.fetchedAll === false;
     renderResults();
 
-    if (twogis.length) {
-      focusBuilding(twogis[0], { keepResults: true });
+    if (twogisBuildings.length) {
+      focusBuilding(twogisBuildings[0], { keepResults: true });
       if (isMobile()) setPanelCollapsed(true);
+    } else if (state.orgResults.length) {
+      // Keep the panel open so all found organizations are visible for selection.
+      // (Do not auto-open the first one on mobile: the user chooses from the list.)
     } else if (geo.length) {
       selectGeoResult(geo[0], { close: false });
       if (isMobile()) setPanelCollapsed(true);
@@ -1595,7 +1757,7 @@
       focusHydrant(state.localResults[0], { closeResults: false });
       if (isMobile()) setPanelCollapsed(true);
     } else {
-      showToast('Ничего не найдено — проверьте адрес или название объекта');
+      showToast('Ничего не найдено в Курганской области — проверьте адрес или название организации');
     }
   }
 
@@ -1607,6 +1769,10 @@
     state.geoResults = [];
     state.buildingLoading = false;
     state.buildingResults = [];
+    state.orgLoading = false;
+    state.orgResults = [];
+    state.orgTotal = 0;
+    state.orgHasMore = false;
     state.searchMode = 'typing';
     state.localResults = q.length >= 2 ? searchLocal(q) : [];
     state.resultsOpen = q.length >= 2;
@@ -1627,6 +1793,10 @@
     if (q.length >= 2 && !state.resultsOpen) {
       state.buildingLoading = false;
       state.buildingResults = [];
+      state.orgLoading = false;
+      state.orgResults = [];
+      state.orgTotal = 0;
+      state.orgHasMore = false;
       state.geoLoading = false;
       state.geoResults = [];
       state.searchMode = 'typing';

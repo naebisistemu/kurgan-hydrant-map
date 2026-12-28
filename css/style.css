@@ -395,6 +395,7 @@ button { color: inherit; }
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25);
 }
 .result-icon.geo { background: #2563eb; border-radius: 8px 8px 8px 2px; font-size: 14px; }
+.result-icon.org { background: #0f766e; border-radius: 8px; }
 .result-main { min-width: 0; flex: 1; }
 .result-title {
   display: block;
@@ -1126,6 +1127,7 @@ button.stat-card:hover { background: #fffbeb; border-color: #fcd34d; }
   border-radius: 10px;
   background: #f8fafc;
 }
+.bld-org.highlight { border-color: #0b5cad; background: #eff6ff; box-shadow: 0 0 0 2px rgba(11, 92, 173, 0.14); }
 .bld-org-name { color: #0f172a; font-size: 12px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
 .bld-org-cat { margin-top: 2px; color: #64748b; font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; }
 .bld-org-comment { margin-top: 3px; color: #334155; font-size: 10.5px; line-height: 1.35; }
