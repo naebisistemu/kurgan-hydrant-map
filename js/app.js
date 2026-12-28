@@ -221,7 +221,10 @@
         '<div class="popup-body">' +
           '<p class="popup-address' + (h.address ? '' : ' empty') + '">' + (h.address ? esc(h.address) : 'Адрес не указан') + '</p>' +
           '<span class="popup-status ' + statusClass + '">' + esc(h.status || 'Статус не указан') + '</span>' +
+          '<div class="popup-section-title">Характеристики объекта</div>' +
           '<dl class="popup-meta">' +
+            '<dt>Тип</dt><dd class="plain">' + esc(h.type_label || t.label) + '</dd>' +
+            '<dt>Состояние</dt><dd class="plain">' + esc(h.status || 'не указан') + '</dd>' +
             '<dt>Координаты</dt><dd>' + coords + '</dd>' +
             '<dt>ID в базе</dt><dd>№ ' + h.id + '</dd>' +
           '</dl>' +
@@ -504,9 +507,20 @@
     const lat = Array.isArray(b.c) ? b.c[0] : Number(b.lat);
     const lng = Array.isArray(b.c) ? b.c[1] : Number(b.lng);
     const coords = fmtCoord(lat) + ', ' + fmtCoord(lng);
-    const floorsText = b.f > 0 ? fmtNumber(b.f) + ' ' + plural(b.f, 'этаж', 'этажа', 'этажей') : 'Этажность не указана';
-    let badges = '<span class="bld-badge">' + esc(floorsText) + (b.u ? ' + ' + esc(b.u) + ' подз.' : '') + '</span>';
-    if (b.p) badges += '<span class="bld-badge purpose">' + esc(b.p) + '</span>';
+    const floorsText = b.f > 0
+      ? fmtNumber(b.f) + ' ' + plural(b.f, 'этаж', 'этажа', 'этажей')
+      : 'нет данных';
+    const underText = b.u ? ' + ' + fmtNumber(b.u) + ' ' + plural(b.u, 'подземный', 'подземных', 'подземных') + ' ' + plural(b.u, 'этаж', 'этажа', 'этажей') : '';
+    const orgsCountText = orgs.length
+      ? fmtNumber(orgs.length) + ' ' + plural(orgs.length, 'организация', 'организации', 'организаций')
+      : 'нет';
+    const propsBlock = '<div class="popup-section-title">Характеристики здания</div>' +
+      '<div class="bld-props">' +
+        '<div class="bld-prop bld-prop-floor"><span>Этажность</span><strong' + (b.f > 0 ? '' : ' class="unknown"') + '>' + esc(floorsText) + esc(underText) + '</strong></div>' +
+        '<div class="bld-prop"><span>Назначение</span><strong>' + esc(b.p || 'не указано') + '</strong></div>' +
+        '<div class="bld-prop"><span>Организаций</span><strong>' + esc(orgsCountText) + '</strong></div>' +
+      '</div>' +
+      (b.f > 0 ? '' : '<div class="bld-no-floor">В базе 2ГИС для этого объекта этажность не указана (обычно это нежилые объекты, гаражи, сооружения или площадки).</div>');
     let orgsBlock;
     if (orgs.length) {
       orgsBlock = '<div class="bld-orgs-head"><span>Организации</span><span class="bld-orgs-count">' +
@@ -523,7 +537,7 @@
           '<h3>' + esc(b.a || 'Адрес не указан') + '</h3>' +
         '</div>' +
         '<div class="popup-body">' +
-          '<div class="bld-badges">' + badges + '</div>' +
+          propsBlock +
           orgsBlock +
           '<div class="bld-note">ID здания в 2ГИС: ' + esc(b.i || '—') + ' · Источник: 2ГИС</div>' +
           '<div class="popup-actions">' +
@@ -722,6 +736,376 @@
         updateBuildingHint('error');
       });
     }, 500);
+  }
+
+  // ---------- Route builder (A -> B, distance in km) ----------
+  const routeAInput = document.getElementById('route-a');
+  const routeBInput = document.getElementById('route-b');
+  const routePickA = document.getElementById('route-pick-a');
+  const routePickB = document.getElementById('route-pick-b');
+  const routeBuildBtn = document.getElementById('route-build');
+  const routeClearBtn = document.getElementById('route-clear');
+  const routeResultEl = document.getElementById('route-result');
+  const routePane = map.createPane('routePane');
+  routePane.style.zIndex = '450';
+  const routePathLayer = L.layerGroup().addTo(map);
+  map.attributionControl.addAttribution('Маршруты: OSRM');
+  let routeA = null;
+  let routeB = null;
+  let routePickMode = null;
+  let routeSeq = 0;
+  let routeLabel = null;
+  let lastReverseAt = 0;
+  const routePoints = { a: null, b: null };
+
+  function parseCoords(text) {
+    const m = String(text || '').trim().match(/^(-?\d+(?:[.,]\d+)?)\s*[,; ]\s*(-?\d+(?:[.,]\d+)?)$/);
+    if (!m) return null;
+    const a = parseFloat(m[1].replace(',', '.'));
+    const b = parseFloat(m[2].replace(',', '.'));
+    // Map is restricted to Kurgan Oblast: lat 54.18..56.85, lng 61.95..68.73.
+    if (a >= BBOX.minLat && a <= BBOX.maxLat && b >= BBOX.minLng && b <= BBOX.maxLng) return { lat: a, lng: b };
+    if (b >= BBOX.minLat && b <= BBOX.maxLat && a >= BBOX.minLng && a <= BBOX.maxLng) return { lat: b, lng: a };
+    return null;
+  }
+
+  function fmtPoint(p) {
+    return fmtCoord(p.lat) + ', ' + fmtCoord(p.lng);
+  }
+
+  function routePinIcon(letter, cls) {
+    return L.divIcon({
+      className: 'route-div-icon',
+      html: '<div class="route-pin ' + cls + '">' + letter + '</div>',
+      iconSize: [28, 28],
+      iconAnchor: [14, 14]
+    });
+  }
+
+  function setRouteMarker(key, p) {
+    if (routePoints[key]) map.removeLayer(routePoints[key]);
+    routePoints[key] = L.marker([p.lat, p.lng], {
+      icon: routePinIcon(key === 'a' ? 'А' : 'Б', key),
+      zIndexOffset: 1800,
+      interactive: false,
+      keyboard: false
+    }).addTo(map);
+  }
+
+  function removeRouteMarker(key) {
+    if (routePoints[key]) {
+      map.removeLayer(routePoints[key]);
+      routePoints[key] = null;
+    }
+  }
+
+  function clearRoutePath() {
+    routePathLayer.clearLayers();
+    if (routeLabel) {
+      map.removeLayer(routeLabel);
+      routeLabel = null;
+    }
+  }
+
+  function hideRouteResult() {
+    routeResultEl.hidden = true;
+    routeResultEl.innerHTML = '';
+    routeResultEl.className = 'route-result';
+  }
+
+  function showRouteError(message) {
+    routeResultEl.className = 'route-result error';
+    routeResultEl.innerHTML = '<strong>Не удалось построить маршрут</strong><span class="route-meta">' + esc(message) + '</span>';
+    routeResultEl.hidden = false;
+  }
+
+  function updatePickButtons() {
+    routePickA.classList.toggle('active', routePickMode === 'a');
+    routePickB.classList.toggle('active', routePickMode === 'b');
+    map.getContainer().classList.toggle('picking-route', !!routePickMode);
+  }
+
+  function setPickMode(mode) {
+    routePickMode = routePickMode === mode ? null : mode;
+    updatePickButtons();
+    if (routePickMode) {
+      showToast(routePickMode === 'a' ? 'Кликните на карту — точка А (откуда)' : 'Кликните на карту — точка Б (куда)');
+    }
+  }
+
+  function reverseGeocode(lat, lng) {
+    return new Promise(function (resolve) {
+      const wait = Math.max(0, 1100 - (Date.now() - lastReverseAt));
+      setTimeout(function () {
+        lastReverseAt = Date.now();
+        const ctrl = new AbortController();
+        const timer = setTimeout(function () { ctrl.abort(); }, 8000);
+        const params = new URLSearchParams({
+          format: 'jsonv2', lat: String(lat), lon: String(lng), zoom: '18',
+          addressdetails: '1', 'accept-language': 'ru'
+        });
+        fetch('https://nominatim.openstreetmap.org/reverse?' + params.toString(), {
+          signal: ctrl.signal, headers: { 'Accept': 'application/json' }
+        }).then(function (resp) {
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          return resp.json();
+        }).then(function (d) {
+          const a = d && d.address;
+          let label = '';
+          let onlyCity = false;
+          if (a) {
+            const parts = [];
+            const city = a.city || a.town || a.village || a.hamlet || a.municipality || '';
+            if (city) parts.push(city);
+            if (a.road) parts.push(a.road);
+            if (a.house_number) parts.push(a.house_number);
+            label = parts.join(', ');
+            onlyCity = !!city && parts.length === 1;
+          }
+          if (!label && d && d.display_name) label = String(d.display_name).split(',').slice(0, 4).join(', ');
+          if (onlyCity) label += ' · ' + fmtPoint({ lat: lat, lng: lng });
+          resolve(label);
+        }).catch(function () { resolve(''); }).finally(function () { clearTimeout(timer); });
+      }, wait);
+    });
+  }
+
+  function applyRoutePoint(mode, p, fromInput) {
+    const point = { lat: Number(p.lat), lng: Number(p.lng), label: p.label || '' };
+    if (mode === 'a') routeA = point; else routeB = point;
+    setRouteMarker(mode, point);
+    const input = mode === 'a' ? routeAInput : routeBInput;
+    input.classList.remove('route-invalid');
+    input.value = point.label || fmtPoint(point);
+    if (!fromInput) {
+      reverseGeocode(point.lat, point.lng).then(function (label) {
+        if (!label) return;
+        const current = mode === 'a' ? routeA : routeB;
+        if (current !== point) return;
+        current.label = label;
+        input.value = label;
+      });
+    }
+    if (routeA && routeB) buildRoute();
+  }
+
+  function invalidateRoutePoint(mode) {
+    if (mode === 'a') routeA = null; else routeB = null;
+    removeRouteMarker(mode);
+    clearRoutePath();
+    hideRouteResult();
+    routeSeq++;
+    routeBuildBtn.disabled = false;
+  }
+
+  async function resolveRouteText(text) {
+    const coord = parseCoords(text);
+    if (coord) return { lat: coord.lat, lng: coord.lng, label: fmtPoint(coord) };
+    const geo = await geocode(text);
+    if (geo && geo.length) {
+      const r = geo[0];
+      return { lat: Number(r.lat), lng: Number(r.lon), label: geoTitle(r) || text };
+    }
+    const local = searchLocal(text);
+    if (local && local.length) return { lat: local[0].lat, lng: local[0].lng, label: text };
+    return null;
+  }
+
+  function haversineKm(a, b) {
+    const R = 6371.0088;
+    const toRad = function (v) { return v * Math.PI / 180; };
+    const dLat = toRad(b.lat - a.lat);
+    const dLng = toRad(b.lng - a.lng);
+    const s = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+  }
+
+  function fmtKm(km) {
+    const digits = km < 1 ? 2 : 1;
+    return km.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits }) + ' км';
+  }
+
+  function fmtDuration(seconds) {
+    const mins = Math.max(1, Math.round(seconds / 60));
+    if (mins < 60) return mins + ' мин';
+    const h = Math.floor(mins / 60), m = mins % 60;
+    return h + ' ч' + (m ? ' ' + m + ' мин' : '');
+  }
+
+  async function fetchOsrmRoute(a, b) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(function () { ctrl.abort(); }, 15000);
+    try {
+      const coords = a.lng.toFixed(6) + ',' + a.lat.toFixed(6) + ';' + b.lng.toFixed(6) + ',' + b.lat.toFixed(6);
+      const url = 'https://router.project-osrm.org/route/v1/driving/' + coords +
+        '?overview=full&geometries=geojson&steps=false&alternatives=false';
+      const resp = await fetch(url, { signal: ctrl.signal, headers: { 'Accept': 'application/json' } });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const data = await resp.json();
+      const r = data && data.routes && data.routes[0];
+      if (!data || data.code !== 'Ok' || !r) throw new Error('OSRM: no route');
+      return {
+        type: 'road',
+        distance: Number(r.distance) || 0,
+        duration: Number(r.duration) || null,
+        coords: (r.geometry && r.geometry.coordinates) || []
+      };
+    } catch (e) {
+      return { type: 'straight', distance: haversineKm(a, b) * 1000, duration: null, coords: [[a.lng, a.lat], [b.lng, b.lat]] };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function drawRoute(result, a, b) {
+    clearRoutePath();
+    let latlngs = result.coords.map(function (c) { return [c[1], c[0]]; });
+    if (latlngs.length < 2) latlngs = [[a.lat, a.lng], [b.lat, b.lng]];
+    let line;
+    if (result.type === 'road') {
+      const casing = L.polyline(latlngs, {
+        pane: 'routePane', color: '#ffffff', weight: 9, opacity: 0.9,
+        lineCap: 'round', lineJoin: 'round', interactive: false
+      });
+      line = L.polyline(latlngs, {
+        pane: 'routePane', color: '#2563eb', weight: 5, opacity: 0.95,
+        lineCap: 'round', lineJoin: 'round', interactive: false
+      });
+      routePathLayer.addLayer(casing);
+      routePathLayer.addLayer(line);
+    } else {
+      line = L.polyline(latlngs, {
+        pane: 'routePane', color: '#dc2626', weight: 4, opacity: 0.9,
+        dashArray: '8 8', interactive: false
+      });
+      routePathLayer.addLayer(line);
+    }
+    const km = result.distance / 1000;
+    const mid = latlngs[Math.floor(latlngs.length / 2)];
+    routeLabel = L.tooltip({
+      permanent: true, direction: 'top', className: 'route-dist-label', interactive: false, offset: [0, -6]
+    }).setLatLng(mid).setContent((result.type === 'road' ? '' : 'по прямой: ') + fmtKm(km)).addTo(map);
+    const bounds = line.getBounds();
+    if (bounds && bounds.isValid()) {
+      map.fitBounds(bounds, {
+        paddingTopLeft: isMobile() ? [16, 84] : [430, 30],
+        paddingBottomRight: [30, 30],
+        maxZoom: 17
+      });
+    }
+  }
+
+  function renderRouteResult(result) {
+    const km = result.distance / 1000;
+    let meta;
+    if (result.type === 'road') {
+      meta = 'по дорогам' + (result.duration ? ' · ~' + fmtDuration(result.duration) : '') + ' · точка А → точка Б';
+    } else {
+      meta = 'по прямой · сервис маршрутов OSRM недоступен, показано расстояние по прямой';
+    }
+    routeResultEl.className = 'route-result';
+    routeResultEl.innerHTML = '<strong>' + esc(fmtKm(km)) + '</strong><span class="route-meta">' + esc(meta) + '</span>';
+    routeResultEl.hidden = false;
+  }
+
+  async function buildRoute() {
+    if (routePickMode) {
+      routePickMode = null;
+      updatePickButtons();
+    }
+    const seq = ++routeSeq;
+    routeAInput.classList.remove('route-invalid');
+    routeBInput.classList.remove('route-invalid');
+    const textA = routeAInput.value.trim();
+    const textB = routeBInput.value.trim();
+    if (!textA || !textB) {
+      showRouteError('Укажите обе точки: введите адрес или координаты либо кликните по карте кнопкой с прицелом.');
+      return;
+    }
+    routeBuildBtn.disabled = true;
+    clearRoutePath();
+    routeResultEl.className = 'route-result';
+    routeResultEl.innerHTML = '<span class="route-meta">Строим маршрут по дорогам…</span>';
+    routeResultEl.hidden = false;
+    try {
+      let a = routeA;
+      let b = routeB;
+      if (!a) a = parseCoords(textA) || await resolveRouteText(textA);
+      if (seq !== routeSeq) return;
+      if (!b) b = parseCoords(textB) || await resolveRouteText(textB);
+      if (seq !== routeSeq) return;
+      if (!a || !b) {
+        if (!a) routeAInput.classList.add('route-invalid');
+        if (!b) routeBInput.classList.add('route-invalid');
+        showRouteError('Не удалось найти ' + (!a && !b ? 'точки А и Б' : (!a ? 'точку А' : 'точку Б')) +
+          '. Уточните адрес (в пределах Курганской области) или укажите точку кликом по карте.');
+        return;
+      }
+      if (haversineKm(a, b) < 0.005) {
+        showRouteError('Точки А и Б совпадают — выберите разные точки.');
+        return;
+      }
+      if (!routeA) {
+        routeA = { lat: a.lat, lng: a.lng, label: a.label || textA };
+        setRouteMarker('a', routeA);
+      }
+      if (!routeB) {
+        routeB = { lat: b.lat, lng: b.lng, label: b.label || textB };
+        setRouteMarker('b', routeB);
+      }
+      const result = await fetchOsrmRoute(a, b);
+      if (seq !== routeSeq) return;
+      drawRoute(result, a, b);
+      renderRouteResult(result);
+      if (isMobile()) setPanelCollapsed(true);
+    } catch (e) {
+      if (seq === routeSeq) showRouteError('Проверьте точки А и Б и попробуйте ещё раз.');
+    } finally {
+      if (seq === routeSeq) routeBuildBtn.disabled = false;
+    }
+  }
+
+  function clearRoute() {
+    routeSeq++;
+    routePickMode = null;
+    updatePickButtons();
+    routeA = null;
+    routeB = null;
+    removeRouteMarker('a');
+    removeRouteMarker('b');
+    clearRoutePath();
+    routeAInput.value = '';
+    routeBInput.value = '';
+    routeAInput.classList.remove('route-invalid');
+    routeBInput.classList.remove('route-invalid');
+    routeBuildBtn.disabled = false;
+    hideRouteResult();
+  }
+
+  function initRouteBuilder() {
+    routeAInput.addEventListener('input', function () { invalidateRoutePoint('a'); });
+    routeBInput.addEventListener('input', function () { invalidateRoutePoint('b'); });
+    routeAInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); buildRoute(); } });
+    routeBInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); buildRoute(); } });
+    routePickA.addEventListener('click', function () { setPickMode('a'); });
+    routePickB.addEventListener('click', function () { setPickMode('b'); });
+    routeBuildBtn.addEventListener('click', function () { buildRoute(); });
+    routeClearBtn.addEventListener('click', clearRoute);
+    map.on('click', function (e) {
+      if (!routePickMode) return;
+      const mode = routePickMode;
+      routePickMode = null;
+      updatePickButtons();
+      map.closePopup();
+      applyRoutePoint(mode, { lat: e.latlng.lat, lng: e.latlng.lng }, false);
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && routePickMode) {
+        routePickMode = null;
+        updatePickButtons();
+      }
+    });
   }
 
   // ---------- Local search ----------
@@ -1225,6 +1609,7 @@
   // ---------- Initial render ----------
   applyFilters(false);
   initBuildingLayer();
+  initRouteBuilder();
   // On narrow screens start with a compact header so the whole region is visible;
   // tapping the chevron opens search and filters.
   if (isMobile()) setPanelCollapsed(true);

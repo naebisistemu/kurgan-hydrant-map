@@ -45,6 +45,27 @@
         <div id="search-results" class="search-results" hidden></div>
       </div>
 
+      <section class="route-section" aria-label="Построение маршрута">
+        <div class="section-head">
+          <h2>Маршрут по дорогам</h2>
+          <button type="button" class="text-btn" id="route-clear">Сбросить</button>
+        </div>
+        <div class="route-row">
+          <span class="route-point a" aria-hidden="true">А</span>
+          <input id="route-a" type="text" placeholder="Откуда: адрес или координаты" autocomplete="off" spellcheck="false" aria-label="Точка А — откуда">
+          <button type="button" class="route-pick-btn" id="route-pick-a" title="Указать точку А на карте" aria-label="Указать точку А на карте"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3.2M12 18.8V22M2 12h3.2M18.8 12H22"/></svg></button>
+        </div>
+        <div class="route-row">
+          <span class="route-point b" aria-hidden="true">Б</span>
+          <input id="route-b" type="text" placeholder="Куда: адрес или координаты" autocomplete="off" spellcheck="false" aria-label="Точка Б — куда">
+          <button type="button" class="route-pick-btn" id="route-pick-b" title="Указать точку Б на карте" aria-label="Указать точку Б на карте"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3.2M12 18.8V22M2 12h3.2M18.8 12H22"/></svg></button>
+        </div>
+        <div class="route-actions">
+          <button type="button" class="route-build-btn" id="route-build">Построить маршрут</button>
+        </div>
+        <div class="route-result" id="route-result" hidden aria-live="polite"></div>
+      </section>
+
       <div class="stat-grid" aria-label="Сводка по базе">
         <div class="stat-card">
           <span class="stat-value" id="stat-total">—</span>
