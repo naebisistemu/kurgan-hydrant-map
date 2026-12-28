@@ -210,6 +210,80 @@
     });
   }
 
+  function isPhotoKey(key) {
+    return /фото|photo|изображен|image|снимок/i.test(String(key || ''));
+  }
+  function isUrlLike(value) {
+    return /^(https?:\/\/|data\/|\/)/i.test(String(value || '').trim());
+  }
+  function linkifyEscaped(text) {
+    return esc(text).replace(/(https?:\/\/[^\s<]+)/g, function (url) {
+      const clean = url.replace(/[.,;:!?)]+$/, '');
+      const tail = url.slice(clean.length);
+      return '<a href="' + clean + '" target="_blank" rel="noopener">' + clean + '</a>' + tail;
+    });
+  }
+  function hydrantPhotos(h) {
+    const out = [];
+    const push = function (src) {
+      const s = String(src == null ? '' : src).trim();
+      if (s && out.indexOf(s) === -1 && (isUrlLike(s) || /^[\w./-]+\.(jpg|jpeg|png|webp|gif|avif)(\?.*)?$/i.test(s))) out.push(s);
+    };
+    if (Array.isArray(h.photos)) h.photos.forEach(push);
+    if (h.extra && typeof h.extra === 'object') {
+      Object.keys(h.extra).forEach(function (key) {
+        if (!isPhotoKey(key)) return;
+        const val = h.extra[key];
+        if (Array.isArray(val)) val.forEach(push);
+        else if (typeof val === 'string') val.split(/[\s,;]+/).forEach(push);
+      });
+    }
+    return out;
+  }
+  function extraInfoHtml(h) {
+    if (!h.extra || typeof h.extra !== 'object') return '';
+    const keys = Object.keys(h.extra).filter(function (key) {
+      const val = h.extra[key];
+      if (val == null || val === '') return false;
+      // Photo URLs are rendered in the photo gallery instead of the text table.
+      if (isPhotoKey(key) && !Array.isArray(val) && (isUrlLike(val) || /\.(jpg|jpeg|png|webp|gif|avif)(\?.*)?$/i.test(String(val).trim()))) return false;
+      return true;
+    });
+    if (!keys.length) return '';
+    let rows = '';
+    keys.forEach(function (key) {
+      let val = h.extra[key];
+      if (Array.isArray(val)) val = val.join(', ');
+      const text = String(val);
+      const isLink = /^https?:\/\//i.test(text.trim()) || (isUrlLike(text.trim()) && /^[\w./-]+\.(jpg|jpeg|png|webp|gif|avif|pdf)(\?.*)?$/i.test(text.trim()));
+      let rendered;
+      if (isLink) {
+        const href = /^https?:\/\//i.test(text.trim()) ? text.trim() : text.trim();
+        rendered = '<a class="popup-link" href="' + esc(href) + '" target="_blank" rel="noopener">' + esc(text.trim()) + '</a>';
+      } else if (/^mailto:|^tel:/i.test(text.trim())) {
+        rendered = '<a class="popup-link" href="' + esc(text.trim()) + '">' + esc(text.replace(/^mailto:|^tel:/i, '').trim()) + '</a>';
+      } else {
+        rendered = linkifyEscaped(text).replace(/\n/g, '<br>');
+      }
+      rows += '<dt>' + esc(key) + '</dt><dd class="plain">' + rendered + '</dd>';
+    });
+    return '<div class="popup-section-title">Дополнительная информация</div>' +
+      '<dl class="popup-meta popup-extra">' + rows + '</dl>';
+  }
+  function extraPhotosHtml(h) {
+    const photos = hydrantPhotos(h);
+    if (!photos.length) return '';
+    let thumbs = '';
+    photos.forEach(function (src, idx) {
+      thumbs += '<button type="button" class="popup-photo" data-photo-src="' + esc(src) + '" data-photo-caption="' +
+        esc((h.title || 'Объект') + ' · № ' + h.id + (h.address ? ' · ' + h.address : '')) +
+        '" aria-label="Открыть фотографию ' + (idx + 1) + '">' +
+        '<img src="' + esc(src) + '" alt="Фото объекта № ' + esc(h.id) + '" loading="lazy"></button>';
+    });
+    return '<div class="popup-section-title">Фотографии</div>' +
+      '<div class="popup-photos">' + thumbs + '</div>';
+  }
+
   function popupHtml(h) {
     const t = TYPES[h.type] || TYPES.other;
     const statusClass = h.status_kind === 'ok' ? 'ok' : (h.status_kind === 'bad' ? 'bad' : 'unknown');
@@ -239,6 +313,8 @@
             '<dt>Координаты</dt><dd>' + coords + '</dd>' +
             '<dt>ID в базе</dt><dd>№ ' + h.id + '</dd>' +
           '</dl>' +
+          extraInfoHtml(h) +
+          extraPhotosHtml(h) +
           note + orig +
           '<div class="popup-actions">' +
             '<button type="button" class="popup-btn copy-coords" data-coords="' + coords + '">Скопировать координаты</button>' +
@@ -1654,6 +1730,45 @@
       showToast(ok ? 'Координаты скопированы: ' + text : 'Не удалось скопировать координаты');
     });
   });
+
+  // ---------- Photo lightbox ----------
+  const photoLightbox = document.getElementById('photo-lightbox');
+  const photoLightboxImg = document.getElementById('photo-lightbox-img');
+  const photoLightboxCaption = document.getElementById('photo-lightbox-caption');
+  function openPhotoLightbox(src, caption) {
+    if (!photoLightbox || !photoLightboxImg || !src) return;
+    photoLightboxImg.src = src;
+    photoLightboxImg.alt = caption || 'Фотография объекта';
+    if (photoLightboxCaption) photoLightboxCaption.textContent = caption || '';
+    photoLightbox.hidden = false;
+    document.body.classList.add('lightbox-open');
+  }
+  function closePhotoLightbox() {
+    if (!photoLightbox || photoLightbox.hidden) return;
+    photoLightbox.hidden = true;
+    document.body.classList.remove('lightbox-open');
+    if (photoLightboxImg) photoLightboxImg.src = '';
+  }
+  if (photoLightbox) {
+    document.addEventListener('click', function (e) {
+      const thumb = e.target.closest ? e.target.closest('.popup-photo') : null;
+      if (thumb) {
+        openPhotoLightbox(thumb.getAttribute('data-photo-src'), thumb.getAttribute('data-photo-caption'));
+        return;
+      }
+      if (e.target === photoLightbox || (e.target.closest && e.target.closest('#photo-lightbox-close'))) closePhotoLightbox();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !photoLightbox.hidden) closePhotoLightbox();
+    });
+    if (photoLightboxImg) {
+      photoLightboxImg.addEventListener('error', function () {
+        if (photoLightboxCaption && photoLightboxImg.getAttribute('src')) {
+          photoLightboxCaption.textContent = 'Не удалось загрузить фотографию по ссылке';
+        }
+      });
+    }
+  }
 
   // ---------- Initial render ----------
   applyFilters(false);

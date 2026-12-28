@@ -191,6 +191,22 @@ def main() -> None:
             "orig_lng": r["lng"],
         })
 
+    # Optional sidecar with additional fields / photo links (e.g. from a KMZ source):
+    # source/hydrants_extra.json = {"1": {"extra": {"Поле": "Значение"}, "photos": ["https://..."]}}
+    extra_path = BASE / "source" / "hydrants_extra.json"
+    if extra_path.exists():
+        extra_data = json.loads(extra_path.read_text(encoding="utf-8"))
+        for r in recs:
+            e = extra_data.get(str(r["id"]))
+            if not isinstance(e, dict):
+                continue
+            if isinstance(e.get("extra"), dict):
+                r["extra"] = e["extra"]
+            elif "photos" not in e and "extra" not in e:
+                r["extra"] = e
+            if isinstance(e.get("photos"), list):
+                r["photos"] = [str(x) for x in e["photos"] if x]
+
     # Sanity checks: all cleaned coordinates must lie in the Kurgan region bbox.
     out = [r for r in recs if not (54.18 <= r["lat"] <= 56.85 and 61.95 <= r["lng"] <= 68.73)]
     assert not out, f"coordinates outside region after cleaning: {out[:3]}"
@@ -214,6 +230,8 @@ def main() -> None:
         "recovered": sum(1 for r in recs if r["coord_source"] == "recovered"),
         "address_approx": sum(1 for r in recs if r["coord_source"] == "address_approx"),
         "needs_review": sum(1 for r in recs if r["needs_review"]),
+        "with_extra": sum(1 for r in recs if r.get("extra")),
+        "with_photos": sum(1 for r in recs if r.get("photos")),
     }
     # JS payloads (allow opening index.html directly without a web server).
     (DATA / "hydrants.js").write_text("window.HYDRANTS = " + json.dumps(recs, ensure_ascii=False, separators=(",", ":")) + ";\n", encoding="utf-8")

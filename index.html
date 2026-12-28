@@ -170,6 +170,14 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+  <div class="photo-lightbox" id="photo-lightbox" hidden role="dialog" aria-modal="true" aria-label="Просмотр фотографии">
+    <button type="button" class="photo-lightbox-close" id="photo-lightbox-close" aria-label="Закрыть фотографию" title="Закрыть (Esc)">×</button>
+    <figure class="photo-lightbox-figure">
+      <img id="photo-lightbox-img" src="" alt="Фотография объекта">
+      <figcaption id="photo-lightbox-caption"></figcaption>
+    </figure>
+  </div>
+
   <script src="vendor/leaflet/leaflet.js"></script>
   <script src="vendor/markercluster/markercluster.js"></script>
   <script src="data/hydrants.js"></script>

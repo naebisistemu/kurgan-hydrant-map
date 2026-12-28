@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-28T11:08:52+00:00",
+  "generated_at": "2026-12-28T13:49:54+00:00",
   "total": 3492,
   "types": {
     "Башня / водонасосная станция": 216,
@@ -17,5 +17,7 @@
   "bad": 294,
   "recovered": 68,
   "address_approx": 14,
-  "needs_review": 17
+  "needs_review": 17,
+  "with_extra": 0,
+  "with_photos": 0
 }
